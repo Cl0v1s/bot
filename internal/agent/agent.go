@@ -371,9 +371,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 		// Masquage gratuit des anciens résultats d'outils AVANT toute
 		// compaction : souvent suffisant pour repasser sous le seuil, sans
 		// appel LLM ni perte de résumé.
-		if n := conv.MaskOldToolResultsIfNeeded(); n > 0 && onEvent != nil {
-			onEvent(Event{Kind: EventWarning, Result: fmt.Sprintf("contexte : %d ancien(s) résultat(s) d'outil masqué(s) pour libérer de la place", n)})
-		}
+		conv.MaskOldToolResultsIfNeeded()
 		if !compactionFailed {
 			conv.LastCompactionDropped = 0
 			_, err := conv.CompactIfNeeded(ctx, client)
