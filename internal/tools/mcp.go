@@ -39,7 +39,7 @@ func (t *MCPTool) Description() string {
 	if d == "" {
 		d = t.Info.Name
 	}
-	return fmt.Sprintf("[serveur MCP %q] %s", t.Client.Name, d)
+	return fmt.Sprintf("[serveur MCP %q] %s", t.Client.Name, truncateRunes(d, mcpMaxDescRunes))
 }
 
 func (t *MCPTool) ParametersSchema() json.RawMessage {
@@ -49,7 +49,59 @@ func (t *MCPTool) ParametersSchema() json.RawMessage {
 	if len(t.Info.InputSchema) == 0 || json.Unmarshal(t.Info.InputSchema, &probe) != nil || probe.Type != "object" {
 		return json.RawMessage(`{"type":"object","properties":{}}`)
 	}
-	return t.Info.InputSchema
+	return compactSchema(t.Info.InputSchema)
+}
+
+// Les serveurs MCP (Slack notamment) fournissent des descriptions très
+// longues, qui, multipliées par le nombre d'outils, saturent le contexte et
+// poussent le modèle à les préférer aux autres outils : on les raccourcit.
+const (
+	mcpMaxDescRunes = 200
+	mcpMaxPropRunes = 100
+)
+
+// truncateRunes coupe s à n runes (en ne gardant que la première ligne).
+func truncateRunes(s string, n int) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = strings.TrimSpace(s[:i])
+	}
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return strings.TrimSpace(string(r[:n])) + "…"
+}
+
+// compactSchema raccourcit récursivement les "description" d'un schéma JSON.
+// En cas d'échec de lecture, retourne le schéma tel quel.
+func compactSchema(raw json.RawMessage) json.RawMessage {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return raw
+	}
+	var walk func(any)
+	walk = func(x any) {
+		switch t := x.(type) {
+		case map[string]any:
+			for k, e := range t {
+				if str, ok := e.(string); ok && k == "description" {
+					t[k] = truncateRunes(str, mcpMaxPropRunes)
+					continue
+				}
+				walk(e)
+			}
+		case []any:
+			for _, e := range t {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	out, err := json.Marshal(v)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 func (t *MCPTool) Call(ctx context.Context, argsJSON string) (string, error) {

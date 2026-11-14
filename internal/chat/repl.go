@@ -472,6 +472,23 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			fmt.Fprint(out, promptIdle)
 		}
 	}
+	// refreshStatus met à jour la barre de contexte pendant un tour (appel
+	// d'outil, génération en streaming) : sans ça, elle ne bougeait qu'au
+	// retour du prompt. streamedChars : texte généré pas encore dans conv.
+	// Appelée depuis la goroutine du tour, qui est aussi la seule à modifier
+	// conv pendant ce temps.
+	var lastStatusRefresh time.Time
+	refreshStatus := func(streamedChars int, force bool) {
+		if con == nil || editor == nil {
+			return
+		}
+		if !force && time.Since(lastStatusRefresh) < 200*time.Millisecond {
+			return
+		}
+		lastStatusRefresh = time.Now()
+		text, code := contextStatusExtra(conv, streamedChars/4)
+		con.setStatus(text, code)
+	}
 	errorLine := func(format string, a ...any) {
 		fmt.Fprintln(out, color(ansiRed, fmt.Sprintf(format, a...)))
 	}
@@ -610,7 +627,10 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 				tables = mdfmt.NewStreamWriter(out, mdfmt.Options{Width: width, Unicode: true, Bold: true})
 				content = tables
 			}
+			streamedChars := 0
 			onReasoning := func(d string) {
+				streamedChars += len(d)
+				refreshStatus(streamedChars, false)
 				clearThinking()
 				if tables != nil && streamed == streamContent {
 					_ = tables.Flush()
@@ -622,6 +642,8 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 				fmt.Fprint(out, color(ansiGray, strings.ReplaceAll(d, "\n", "\n┆ ")))
 			}
 			onContent := func(d string) {
+				streamedChars += len(d)
+				refreshStatus(streamedChars, false)
 				clearThinking()
 				switch streamed {
 				case streamReasoning:
@@ -656,6 +678,8 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 					}
 					clearThinking()
 					endStream()
+					streamedChars = 0
+					refreshStatus(0, true)
 					code := ansiYellow // appel d'outil
 					switch {
 					case e.Kind == agent.EventReasoning:

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"bot/internal/convo"
 	"bot/internal/llm"
@@ -34,7 +35,7 @@ const (
 // indiquera de toute façon explicitement s'il manque une autorisation
 // (l'utilisateur est alors sollicité automatiquement, voir
 // request_directory_access).
-const ToolUsagePrompt = `Des outils sont disponibles. Quand une demande peut être satisfaite par un outil (lire un fichier, exécuter une commande, faire une requête HTTP...), appelle-le directement au lieu de décrire ce que tu ferais ou de demander la permission toi-même : l'outil indiquera explicitement s'il manque une autorisation, auquel cas l'utilisateur sera sollicité automatiquement. Ne devine jamais si tu as accès à quelque chose : essaie l'outil, et adapte ta réponse au résultat réel qu'il retourne. Le contexte est limité : pour lire un fichier, préfère read_file avec "search" ou "offset"/"length" à une lecture complète, et pour le modifier, utilise edit_file (remplacement ciblé), et create_file pour créer un fichier.`
+const ToolUsagePrompt = `Des outils sont disponibles. Quand une demande peut être satisfaite par un outil (lire un fichier, exécuter une commande, faire une requête HTTP...), appelle-le directement au lieu de décrire ce que tu ferais ou de demander la permission toi-même : l'outil indiquera explicitement s'il manque une autorisation, auquel cas l'utilisateur sera sollicité automatiquement. Ne devine jamais si tu as accès à quelque chose : essaie l'outil, et adapte ta réponse au résultat réel qu'il retourne. Le contexte est limité : pour lire un fichier, préfère read_file avec "search" ou "offset"/"length" à une lecture complète, et pour le modifier, utilise edit_file (remplacement ciblé), et create_file pour créer un fichier. Les outils MCP (Slack, etc.) ne servent que si la demande concerne explicitement ce service (ses messages, canaux, données) : pour une recherche d'information générale, utilise la recherche web (browser_fetch, ou run_shell avec curl) et non un outil MCP.`
 
 // VerificationPrompt impose de valider ses hypothèses AVANT d'agir plutôt
 // que de les découvrir par l'échec : chaque appel d'outil ou de commande
@@ -85,6 +86,18 @@ func AppendOntologyPrompt(conv *convo.Conversation) {
 // ajouté systématiquement au system prompt (voir main.go), en mode chat
 // comme en mode mail.
 const ReflectionPrompt = `Avant de répondre à une question non triviale ou composée de plusieurs parties, décompose-la mentalement en sous-questions, et pour chacune, identifie si tu en connais déjà la réponse avec certitude ou si tu dois la vérifier. Si un outil disponible peut lever le doute (lire un fichier, exécuter une commande, faire une requête HTTP...), utilise-le avant de conclure, plutôt que de deviner. Si aucun outil ne peut t'aider et qu'une incertitude demeure, dis-le explicitement dans ta réponse plutôt que d'affirmer comme certain un fait non vérifié.`
+
+// TypoPrompt prévient le modèle que l'utilisateur écrit parfois avec des
+// fautes d'orthographe ou de frappe : il peut corriger légèrement la demande
+// pour en comprendre l'intention, sans en changer le sens.
+const TypoPrompt = `L'utilisateur peut parfois faire des fautes d'orthographe ou de frappe (mots mal écrits, lettres inversées, accents manquants). Tu peux corriger légèrement sa demande pour comprendre ce qu'il voulait dire (ex: un nom de commande, de fichier ou de concept manifestement mal orthographié), sans en changer le sens. En cas de doute réel entre plusieurs interprétations, demande une précision plutôt que de deviner.`
+
+// DatePrompt indique au modèle la date actuelle (les modèles n'ont aucun
+// moyen fiable de la connaître), pour qu'il situe correctement « aujourd'hui »,
+// « demain », « cette semaine », etc.
+func DatePrompt(now time.Time) string {
+	return "Date actuelle : " + now.Format("Monday 2 January 2006") + " (" + now.Format("2006-01-02") + ")."
+}
 
 // WorkspacePrompt décrit l'architecture du workspace persistant du modèle
 // (workspaceDir), pour qu'il sache où écrire quoi : skillsDir (déclarations
@@ -499,15 +512,17 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 				result = "erreur: " + callErr.Error()
 			}
 
-			if onEvent != nil {
-				onEvent(Event{Kind: EventToolResult, Tool: tc.Function.Name, Result: result, Err: callErr})
-			}
-
+			// Ajouté à conv AVANT l'événement : l'affichage du niveau de
+			// contexte (déclenché par l'événement) doit déjà compter ce résultat.
 			conv.AppendRaw(llm.Message{
 				Role:       "tool",
 				ToolCallID: tc.ID,
 				Content:    result,
 			})
+
+			if onEvent != nil {
+				onEvent(Event{Kind: EventToolResult, Tool: tc.Function.Name, Result: result, Err: callErr})
+			}
 		}
 
 		// Vérifié une fois le lot de tool_calls de cette étape entièrement

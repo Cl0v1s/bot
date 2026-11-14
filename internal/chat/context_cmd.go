@@ -62,7 +62,13 @@ func contextBar(used, max, width int) string {
 // affichée en permanence au-dessus du prompt, et sa couleur (jaune à
 // l'approche du seuil de compaction, rouge au-delà).
 func contextStatus(conv *convo.Conversation) (text, colorCode string) {
-	used, max := conv.EstimateTokens(), conv.MaxContextTokens
+	return contextStatusExtra(conv, 0)
+}
+
+// contextStatusExtra : comme contextStatus, en ajoutant extra tokens (texte
+// en cours de génération, pas encore dans conv.Messages).
+func contextStatusExtra(conv *convo.Conversation, extra int) (text, colorCode string) {
+	used, max := conv.EstimateTokens()+extra, conv.MaxContextTokens
 	if max <= 0 {
 		return fmt.Sprintf("contexte ~%s tokens", humanTokens(used)), ansiGray
 	}

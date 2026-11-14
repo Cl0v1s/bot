@@ -104,6 +104,8 @@ func main() {
 	// agent.ToolUsagePrompt qui n'est ajouté que si des outils sont
 	// effectivement proposés) : voir agent.ReflectionPrompt/WorkspacePrompt.
 	systemPrompt += "\n\n" + agent.ReflectionPrompt
+	systemPrompt += "\n\n" + agent.TypoPrompt
+	systemPrompt += "\n\n" + agent.DatePrompt(time.Now())
 	systemPrompt += "\n\n" + agent.WorkspacePrompt(cfg.WorkspaceDir, cfg.SkillsDir(), cfg.ScratchpadDir(), cfg.MemoryFile(), memoryContent)
 
 	client := llm.New(cfg.LLMBaseURL, cfg.LLMAPIKey, cfg.LLMModel)
