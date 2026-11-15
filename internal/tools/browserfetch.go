@@ -390,9 +390,17 @@ func grepLines(s string, re *regexp.Regexp, ctx, maxBytes int) string {
 // même pour une URL de média — traité alors comme une page HTML normale, le
 // comportement d'avant ce correctif, pas une régression pour ce chemin.
 func (t *BrowserFetchTool) fetch(ctx context.Context, target string) (browserFetchResult, error) {
+	// Tout le trafic des navigateurs passe par ce proxy local de filtrage :
+	// voir ssrfProxy. Fail-closed : sans proxy, aucune navigation.
+	proxy, err := startSSRFProxy()
+	if err != nil {
+		return browserFetchResult{}, err
+	}
+	defer proxy.Close()
+
 	var firefoxErr error
 	if bin := firefoxHeadlessBinary(); bin != "" {
-		html, err := fetchWithFirefox(ctx, bin, target)
+		html, err := fetchWithFirefox(ctx, bin, target, proxy.addr)
 		if err == nil {
 			return browserFetchResult{html: html}, nil
 		}
@@ -400,7 +408,7 @@ func (t *BrowserFetchTool) fetch(ctx context.Context, target string) (browserFet
 	}
 
 	if chromeBin := findChromeBinary(); chromeBin != "" {
-		result, err := fetchWithChromeCDP(ctx, chromeBin, target, t.MaxMediaBytes)
+		result, err := fetchWithChromeCDP(ctx, chromeBin, target, t.MaxMediaBytes, proxy.addr)
 		if err == nil {
 			return result, nil
 		}
@@ -500,7 +508,7 @@ func playwrightBuildNumber(chromePath string) int {
 // protocole WebDriver W3C classique (JSON sur HTTP) — pas WebDriver BiDi
 // (websocket), pour rester sans dépendance externe au-delà de la
 // bibliothèque standard.
-func fetchWithFirefox(ctx context.Context, bin, target string) (string, error) {
+func fetchWithFirefox(ctx context.Context, bin, target, proxyAddr string) (string, error) {
 	port, err := freeLocalPort()
 	if err != nil {
 		return "", fmt.Errorf("recherche d'un port libre pour geckodriver: %w", err)
@@ -527,7 +535,7 @@ func fetchWithFirefox(ctx context.Context, bin, target string) (string, error) {
 		return "", fmt.Errorf("geckodriver n'a pas démarré à temps: %w", err)
 	}
 
-	sessionID, err := newFirefoxSession(ctx, client, base, bin)
+	sessionID, err := newFirefoxSession(ctx, client, base, bin, proxyAddr)
 	if err != nil {
 		return "", fmt.Errorf("ouverture de session WebDriver: %w", err)
 	}
@@ -602,7 +610,7 @@ type webdriverValue struct {
 	} `json:"value"`
 }
 
-func newFirefoxSession(ctx context.Context, client *http.Client, base, bin string) (string, error) {
+func newFirefoxSession(ctx context.Context, client *http.Client, base, bin, proxyAddr string) (string, error) {
 	// -headless : mode headless de Firefox. Pas de profil dédié, geckodriver
 	// en crée un temporaire par session et le nettoie à sa fermeture.
 	//
@@ -610,13 +618,41 @@ func newFirefoxSession(ctx context.Context, client *http.Client, base, bin strin
 	// firefoxBinary()) plutôt que de laisser geckodriver chercher tout seul
 	// aux emplacements standards : autant piloter exactement le binaire
 	// qu'on a détecté que d'en laisser un autre être choisi à sa place.
+	//
+	// Tout le trafic passe par le proxy de filtrage SSRF (voir ssrfProxy),
+	// loopback compris : sans ces préférences, Firefox contourne le proxy
+	// pour localhost/127.0.0.1 (no_proxies_on) et peut aussi retomber en
+	// connexion directe (failover_direct). WebRTC et HTTP/3 (UDP) sont
+	// coupés : ils ne passent pas par un proxy HTTP.
+	host, port, _ := net.SplitHostPort(proxyAddr)
+	portNum, _ := strconv.Atoi(port)
+	prefs := map[string]any{
+		"network.proxy.type":                      1,
+		"network.proxy.http":                      host,
+		"network.proxy.http_port":                 portNum,
+		"network.proxy.ssl":                       host,
+		"network.proxy.ssl_port":                  portNum,
+		"network.proxy.no_proxies_on":             "",
+		"network.proxy.allow_hijacking_localhost": true,
+		"network.proxy.failover_direct":           false,
+		"network.proxy.socks_remote_dns":          true,
+		"media.peerconnection.enabled":            false,
+		"network.http.http3.enable":               false,
+	}
 	body, err := json.Marshal(map[string]any{
 		"capabilities": map[string]any{
 			"alwaysMatch": map[string]any{
 				"browserName": "firefox",
+				"proxy": map[string]any{
+					"proxyType": "manual",
+					"httpProxy": proxyAddr,
+					"sslProxy":  proxyAddr,
+					"noProxy":   []string{},
+				},
 				"moz:firefoxOptions": map[string]any{
 					"binary": bin,
 					"args":   []string{"-headless"},
+					"prefs":  prefs,
 				},
 			},
 		},

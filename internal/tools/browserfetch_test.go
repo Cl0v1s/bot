@@ -245,7 +245,7 @@ func TestFirefoxWebDriverFlowSuccess(t *testing.T) {
 	if err := waitForGeckodriver(context.Background(), client, base); err != nil {
 		t.Fatalf("waitForGeckodriver: %v", err)
 	}
-	sessionID, err := newFirefoxSession(context.Background(), client, base, "fake-firefox-binary")
+	sessionID, err := newFirefoxSession(context.Background(), client, base, "fake-firefox-binary", "127.0.0.1:9")
 	if err != nil {
 		t.Fatalf("newFirefoxSession: %v", err)
 	}

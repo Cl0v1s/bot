@@ -95,3 +95,12 @@ func ensureGroupReadable(path string) error {
 	}
 	return nil
 }
+
+// fdPath retourne le chemin réel (côté noyau) du descripteur f.
+func fdPath(f *os.File) (string, bool) {
+	p, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", f.Fd()))
+	if err != nil {
+		return "", false
+	}
+	return p, true
+}

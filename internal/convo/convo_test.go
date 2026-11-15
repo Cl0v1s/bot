@@ -3,6 +3,7 @@ package convo
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -665,8 +666,10 @@ func TestMaskOldToolResultsKeepsRecentAndStructure(t *testing.T) {
 	c.LastKnownTokens, c.LastKnownMessageCount = 5000, len(c.Messages)
 
 	n := len(c.Messages)
-	if got := c.MaskOldToolResults(2); got != 2 {
-		t.Fatalf("masqués = %d, attendu 2 (a et b ; c et s sont les 2 plus récents)", got)
+	// s (dernier lot) n'a pas encore été lu par le modèle : jamais masqué, ni
+	// compté dans les "keep plus récents". Parmi a, b, c (déjà lus) on garde c.
+	if got := c.MaskOldToolResults(1); got != 2 {
+		t.Fatalf("masqués = %d, attendu 2 (a et b ; c est le plus récent des lus, s n'est pas encore lu)", got)
 	}
 	if len(c.Messages) != n {
 		t.Fatal("le nombre de messages ne doit pas changer")
@@ -683,7 +686,7 @@ func TestMaskOldToolResultsKeepsRecentAndStructure(t *testing.T) {
 	if c.LastKnownTokens >= 5000 {
 		t.Fatalf("LastKnownTokens non réduit: %d", c.LastKnownTokens)
 	}
-	if got := c.MaskOldToolResults(2); got != 0 {
+	if got := c.MaskOldToolResults(1); got != 0 {
 		t.Fatalf("second passage: %d masqués, attendu 0 (idempotent)", got)
 	}
 }
@@ -695,6 +698,7 @@ func TestMaskOldToolResultsIfNeededRespectsThreshold(t *testing.T) {
 			c.AppendRaw(m)
 		}
 	}
+	c.AddAssistant("fait") // le modèle a lu les deux résultats
 	c.KeepToolResults = 0
 	if c.MaskOldToolResultsIfNeeded() != 0 {
 		t.Fatal("sous le seuil : rien à masquer")
@@ -707,5 +711,76 @@ func TestMaskOldToolResultsIfNeededRespectsThreshold(t *testing.T) {
 	c.Messages[1].Content = strings.Repeat("y", 2000)
 	if c.MaskOldToolResultsIfNeeded() != 0 {
 		t.Fatal("MaskAt=0 désactive le masquage")
+	}
+}
+
+// Les résultats du dernier lot d'appels (postérieurs au dernier message
+// assistant) n'ont pas encore été lus : ils ne doivent jamais être masqués.
+func TestMaskNeverHidesUnreadToolResults(t *testing.T) {
+	c := New("", 100000, 0.9, 6)
+	big := strings.Repeat("x", 2000)
+	c.AddUser("go")
+	for _, id := range []string{"a", "b", "c", "d", "e", "f"} {
+		c.AppendRaw(llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: id, Type: "function", Function: llm.ToolCallFunction{Name: "read_file", Arguments: "{}"}}}})
+		c.AppendRaw(llm.Message{Role: "tool", ToolCallID: id, Content: big})
+	}
+	// Un seul message assistant demande 3 appels d'un coup ; résultats non lus.
+	c.AppendRaw(llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+		{ID: "x", Type: "function", Function: llm.ToolCallFunction{Name: "read_file", Arguments: "{}"}},
+		{ID: "y", Type: "function", Function: llm.ToolCallFunction{Name: "read_file", Arguments: "{}"}},
+		{ID: "z", Type: "function", Function: llm.ToolCallFunction{Name: "read_file", Arguments: "{}"}},
+	}})
+	for _, id := range []string{"x", "y", "z"} {
+		c.AppendRaw(llm.Message{Role: "tool", ToolCallID: id, Content: big})
+	}
+	c.MaskOldToolResults(1)
+	for _, m := range c.Messages[len(c.Messages)-3:] {
+		if m.Content != big {
+			t.Fatalf("résultat non lu %q masqué", m.ToolCallID)
+		}
+	}
+}
+
+func TestSerializeForSummaryKeepsPreviousSummary(t *testing.T) {
+	out := serializeForSummary([]llm.Message{{Role: "system", Content: "RESUME-A"}, {Role: "user", Content: "suite"}})
+	if !strings.Contains(out, "RESUME-A") {
+		t.Fatalf("le résumé précédent est perdu: %q", out)
+	}
+}
+
+func TestIsContextOverflowNotTooGeneric(t *testing.T) {
+	for _, m := range []string{"tool name too long", "max_tokens exceeds the model limit"} {
+		if IsContextOverflow(errors.New(m)) {
+			t.Errorf("%q ne doit pas être pris pour un dépassement de contexte", m)
+		}
+	}
+	for _, m := range []string{"the request exceeds the available context size", "prompt is too long: 300000 tokens", "context_length_exceeded"} {
+		if !IsContextOverflow(errors.New(m)) {
+			t.Errorf("%q doit être reconnu", m)
+		}
+	}
+}
+
+func TestWriteFileAtomicKeepsBackupAndReplacesSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "cible.txt")
+	os.WriteFile(target, []byte("precieux"), 0o644)
+	link := filepath.Join(dir, "MEMORY.md")
+	os.Symlink(target, link)
+
+	if err := writeFileAtomic(link, []byte("nouveau"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(target); string(b) != "precieux" {
+		t.Fatalf("la cible du lien a été écrasée: %q", b)
+	}
+	if b, _ := os.ReadFile(link); string(b) != "nouveau" {
+		t.Fatalf("contenu: %q", b)
+	}
+	if err := writeFileAtomic(link, []byte("v3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(link + ".bak"); string(b) != "nouveau" {
+		t.Fatalf("sauvegarde: %q", b)
 	}
 }

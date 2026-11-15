@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"bot/internal/llm"
@@ -283,6 +284,11 @@ func serializeForSummary(messages []llm.Message) string {
 			}
 		case "tool":
 			fmt.Fprintf(&b, "Résultat obtenu : %s\n\n", m.Content)
+		case "system":
+			// Résumé d'une compaction précédente (Compact l'insère sous ce
+			// rôle en tête de l'historique) : à reporter, sinon le contexte
+			// antérieur à la première compaction disparaît dès la deuxième.
+			fmt.Fprintf(&b, "Contexte antérieur (déjà résumé) : %s\n\n", m.Content)
 		}
 	}
 	return strings.TrimSpace(b.String())
@@ -340,11 +346,13 @@ func (c *Conversation) persistMemory(ctx context.Context, client *llm.Client, me
 	}
 
 	existing := ""
+	truncated := false
 	if data, err := os.ReadFile(c.MemoryFile); err == nil {
 		existing = strings.TrimSpace(string(data))
 		if len(existing) > memoryContextCap {
-			log.Printf("convo: mémoire (%s) tronquée à %d caractères avant maintenance (%d au total) — le surplus ne sera pas revu et pourrait être perdu de la révision", c.MemoryFile, memoryContextCap, len(existing))
+			log.Printf("convo: mémoire (%s) tronquée à %d caractères avant maintenance (%d au total) — le surplus ne sera pas revu : la révision n'est PAS écrite pour ne pas le perdre", c.MemoryFile, memoryContextCap, len(existing))
 			existing = existing[len(existing)-memoryContextCap:]
+			truncated = true
 		}
 	}
 
@@ -364,6 +372,18 @@ func (c *Conversation) persistMemory(ctx context.Context, client *llm.Client, me
 		log.Printf("convo: maintenance mémoire (compaction): %v", err)
 		return
 	}
+	// Une génération coupée (max_tokens, boucle) donnerait une mémoire
+	// tronquée, écrite telle quelle à la place de l'ancienne : on ne remplace
+	// le fichier que sur une fin de génération normale.
+	if msg.FinishReason != "" && msg.FinishReason != "stop" {
+		log.Printf("convo: maintenance mémoire ignorée (génération interrompue : finish_reason=%q), mémoire inchangée", msg.FinishReason)
+		return
+	}
+	if truncated {
+		// Le début de la mémoire n'a pas été montré au modèle : sa révision
+		// ne le contient pas, l'écrire l'effacerait définitivement.
+		return
+	}
 	content := strings.TrimSpace(msg.Content)
 	if looksLikeToolCallArtifact(content) {
 		log.Printf("convo: maintenance mémoire ignorée (appel d'outil échappé en texte au lieu d'un contenu de mémoire valide) : %s", content)
@@ -381,9 +401,36 @@ func (c *Conversation) persistMemory(ctx context.Context, client *llm.Client, me
 		return
 	}
 
-	if err := os.WriteFile(c.MemoryFile, []byte(content), 0o644); err != nil {
+	if err := writeFileAtomic(c.MemoryFile, []byte(content), 0o644); err != nil {
 		log.Printf("convo: écriture mémoire (%s): %v", c.MemoryFile, err)
 	}
+}
+
+// writeFileAtomic écrit data dans path via un fichier temporaire du même
+// répertoire puis rename : un crash ou un disque plein ne laisse jamais un
+// fichier tronqué, et un lien symbolique placé à path est REMPLACÉ (jamais
+// suivi vers sa cible). L'ancienne version est gardée en path+".bak".
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	if old, err := os.ReadFile(path); err == nil && len(old) > 0 {
+		_ = os.WriteFile(path+".bak", old, perm)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // sans effet après un rename réussi
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // Compact résume via le LLM les messages les plus anciens et les remplace
@@ -587,12 +634,19 @@ func IsContextOverflow(err error) bool {
 	msg := strings.ToLower(err.Error())
 	for _, marker := range []string{
 		"context window", "context length", "context space", "context size",
-		"maximum context", "context_length_exceeded", "too long", "exceeds the",
-		"ran out of context",
+		"maximum context", "context_length_exceeded", "ran out of context",
+		"prompt is too long", "input is too long",
 	} {
 		if strings.Contains(msg, marker) {
 			return true
 		}
+	}
+	// "too long" / "exceeds the" sont trop génériques seuls ("tool name too
+	// long", "max_tokens exceeds the model limit"...) : supprimer 25 % de
+	// l'historique sur une fausse alerte est irréversible. Ils ne comptent
+	// qu'avec la mention explicite du contexte.
+	if strings.Contains(msg, "context") && (strings.Contains(msg, "too long") || strings.Contains(msg, "exceeds the")) {
+		return true
 	}
 	return false
 }

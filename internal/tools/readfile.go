@@ -105,7 +105,7 @@ func (t *ReadFileTool) Call(ctx context.Context, argsJSON string) (string, error
 		return "", err
 	}
 
-	f, err := os.Open(resolved)
+	f, err := openRegularFile(resolved)
 	if err != nil {
 		if os.IsNotExist(err) {
 			// Message actionnable plutôt que l'erreur système brute : le cas

@@ -4,8 +4,11 @@ package sandbox
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
+	"syscall"
+	"unsafe"
 )
 
 // ensureGroupTraverse ajoute, via une ACL macOS (chmod +a), le droit de
@@ -41,4 +44,18 @@ func ensureGroupReadable(path string) error {
 		return fmt.Errorf("chmod +a: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	return nil
+}
+
+// fdPath retourne le chemin réel (côté noyau) du descripteur f (F_GETPATH).
+func fdPath(f *os.File) (string, bool) {
+	const fGetPath = 50
+	var buf [1024]byte
+	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), fGetPath, uintptr(unsafe.Pointer(&buf[0]))); errno != 0 {
+		return "", false
+	}
+	n := 0
+	for n < len(buf) && buf[n] != 0 {
+		n++
+	}
+	return string(buf[:n]), true
 }

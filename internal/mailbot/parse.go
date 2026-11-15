@@ -3,12 +3,15 @@ package mailbot
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net/mail"
 	"strings"
+	"time"
 )
 
 type parsedMail struct {
@@ -17,7 +20,51 @@ type parsedMail struct {
 	MessageID  string
 	References string
 	Body       string
+
+	Date time.Time // en-tête Date, déjà validé par parseRaw
+
+	// En-têtes de mail automatique (RFC 3834 & usages) : voir automated().
+	autoSubmitted string
+	precedence    string
+	listID        string
 }
+
+// errRejectedMail : mail refusé de façon définitive (jamais retraité, quel que
+// soit le nombre d'essais) — l'appelant le marque lu au lieu de le retenter.
+var errRejectedMail = errors.New("mail rejeté")
+
+// automated indique un mail envoyé par une machine (réponse automatique,
+// liste de diffusion, notification...) : on n'y répond jamais, sans quoi deux
+// robots se répondraient indéfiniment (garde anti-boucle, RFC 3834).
+func (p *parsedMail) automated() (bool, string) {
+	if v := strings.ToLower(strings.TrimSpace(p.autoSubmitted)); v != "" && v != "no" {
+		return true, "Auto-Submitted: " + v
+	}
+	switch v := strings.ToLower(strings.TrimSpace(p.precedence)); v {
+	case "bulk", "junk", "list", "auto_reply":
+		return true, "Precedence: " + v
+	}
+	if strings.TrimSpace(p.listID) != "" {
+		return true, "List-Id présent"
+	}
+	local := strings.ToLower(extractAddress(p.From))
+	if at := strings.LastIndex(local, "@"); at >= 0 {
+		local = local[:at]
+	}
+	switch local {
+	case "mailer-daemon", "postmaster", "noreply", "no-reply", "donotreply", "do-not-reply":
+		return true, "expéditeur automatique (" + local + ")"
+	}
+	return false, ""
+}
+
+const (
+	// maxMailAge : au-delà, un mail est refusé — borne la fenêtre de rejeu d'un
+	// mail légitime (DKIM-signé, donc re-livrable tel quel par qui le détient).
+	maxMailAge = 7 * 24 * time.Hour
+	// maxMailFutureSkew : tolérance d'horloge pour un Date dans le futur.
+	maxMailFutureSkew = time.Hour
+)
 
 func parseRaw(raw []byte) (*parsedMail, error) {
 	m, err := mail.ReadMessage(bytes.NewReader(raw))
@@ -26,6 +73,25 @@ func parseRaw(raw []byte) (*parsedMail, error) {
 	}
 
 	header := m.Header
+
+	// Exactement un From : la vérification DKIM porte sur l'en-tête signé
+	// (la dernière occurrence en remontant) alors que header.Get renvoie la
+	// première — un attaquant ajoutant un second From pourrait faire
+	// authentifier une adresse et en faire contrôler une autre.
+	if n := len(header["From"]); n != 1 {
+		return nil, fmt.Errorf("%w: %d en-têtes From (un seul attendu)", errRejectedMail, n)
+	}
+	if header.Get("Message-Id") == "" {
+		return nil, fmt.Errorf("%w: pas de Message-ID", errRejectedMail)
+	}
+	date, err := mail.ParseDate(header.Get("Date"))
+	if err != nil {
+		return nil, fmt.Errorf("%w: Date absente ou illisible", errRejectedMail)
+	}
+	if age := time.Since(date); age > maxMailAge || age < -maxMailFutureSkew {
+		return nil, fmt.Errorf("%w: Date hors fenêtre de fraîcheur (%s)", errRejectedMail, date.Format(time.RFC3339))
+	}
+
 	body, err := extractBody(header, m.Body)
 	if err != nil {
 		return nil, err
@@ -37,6 +103,11 @@ func parseRaw(raw []byte) (*parsedMail, error) {
 		MessageID:  header.Get("Message-Id"),
 		References: header.Get("References"),
 		Body:       body,
+		Date:       date,
+
+		autoSubmitted: header.Get("Auto-Submitted"),
+		precedence:    header.Get("Precedence"),
+		listID:        header.Get("List-Id"),
 	}, nil
 }
 

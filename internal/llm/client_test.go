@@ -288,3 +288,34 @@ func TestChatCompletionOmitsMaxTokensWhenUnsetAndReadsFinishReason(t *testing.T)
 		t.Errorf("finish_reason = %q, attendu %q", msg.FinishReason, FinishReasonLength)
 	}
 }
+
+// "</think>" orphelin (le gabarit ouvre <think> dans le prompt) : le texte
+// avant la balise est du raisonnement, y compris quand la balise est coupée
+// entre deux fragments.
+func TestThinkSplitterOrphanClose(t *testing.T) {
+	var ts thinkSplitter
+	var reason, content strings.Builder
+	r := func(d string) { reason.WriteString(d) }
+	c := func(d string) { content.WriteString(d) }
+	for _, chunk := range []string{"je réf", "léchis</thi", "nk>réponse"} {
+		ts.feed(chunk, r, c)
+	}
+	ts.flush(r, c)
+	if !ts.hasOrphan {
+		t.Fatal("orphelin non détecté")
+	}
+	all := content.String()
+	got := reason.String() + all[:ts.orphanCut]
+	if got != "je réfléchis" || all[ts.orphanCut:] != "réponse" {
+		t.Fatalf("raisonnement=%q réponse=%q", got, all[ts.orphanCut:])
+	}
+
+	// Cas normal inchangé.
+	var n thinkSplitter
+	reason.Reset()
+	content.Reset()
+	n.feed("<think>a</think>b", r, c)
+	if n.hasOrphan || reason.String() != "a" || content.String() != "b" {
+		t.Fatalf("cas normal altéré: %q / %q", reason.String(), content.String())
+	}
+}

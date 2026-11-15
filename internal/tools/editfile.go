@@ -87,6 +87,9 @@ func (t *EditFileTool) Call(ctx context.Context, argsJSON string) (string, error
 	if info.IsDir() {
 		return "", fmt.Errorf("%q est un répertoire, pas un fichier", args.Path)
 	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%q n'est pas un fichier régulier (FIFO, périphérique, socket...) : edit_file refuse", args.Path)
+	}
 	maxBytes := t.MaxBytes
 	if maxBytes <= 0 {
 		maxBytes = 2 << 20
@@ -102,7 +105,7 @@ func (t *EditFileTool) Call(ctx context.Context, argsJSON string) (string, error
 		return "", err
 	}
 
-	data, err := os.ReadFile(resolved)
+	data, err := readRegularFile(resolved, int64(maxBytes))
 	if err != nil {
 		return "", fmt.Errorf("lecture de %q: %w", args.Path, err)
 	}

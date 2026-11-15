@@ -41,6 +41,10 @@ func verifyDKIM(raw []byte, from string) (string, error) {
 			problems = append(problems, fmt.Sprintf("%s: %v", d, v.Err))
 		case !domainsAligned(d, fromDomain):
 			problems = append(problems, fmt.Sprintf("%s: domaine non aligné avec %s", d, fromDomain))
+		case !signsHeader(v.HeaderKeys, "date"):
+			// Sans Date signée, un mail légitime reste rejouable indéfiniment
+			// avec une Date à jour (voir la fenêtre de fraîcheur de parseRaw).
+			problems = append(problems, fmt.Sprintf("%s: en-tête Date non signé", d))
 		default:
 			return d, nil
 		}
@@ -53,4 +57,14 @@ func verifyDKIM(raw []byte, from string) (string, error) {
 // sous-domaine.
 func domainsAligned(a, b string) bool {
 	return a == b || strings.HasSuffix(a, "."+b) || strings.HasSuffix(b, "."+a)
+}
+
+// signsHeader indique si la liste h= d'une signature DKIM couvre name.
+func signsHeader(keys []string, name string) bool {
+	for _, k := range keys {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
 }

@@ -84,7 +84,7 @@ Ce fichier est aussi consultable et modifiable directement par le modèle via `r
 
 ## Mode mail — sécurité
 
-- `MAIL_ALLOW_FROM` : liste blanche d'expéditeurs (adresses séparées par des virgules) autorisés à déclencher une réponse automatique. Un mail d'un expéditeur non listé est marqué comme lu mais jamais répondu. Vide = tout le monde autorisé.
+- `MAIL_ALLOW_FROM` : liste blanche d'expéditeurs (adresses séparées par des virgules) autorisés à déclencher une réponse automatique. **Obligatoire** : vide, le mode mail refuse de démarrer. Un mail d'un expéditeur non listé est marqué comme lu mais jamais répondu. Sont aussi ignorés (marqués lus, sans réponse) : mails à plusieurs en-têtes `From`, sans `Message-ID` ou sans `Date` récente (moins de 7 jours), mails automatiques (`Auto-Submitted`, `Precedence: bulk/list`, `List-Id`, `noreply`/`mailer-daemon`) et `Message-ID` déjà traités. Avec `MAIL_REQUIRE_DKIM`, l'en-tête `Date` doit en plus être couvert par la signature.
 - `MAIL_REQUIRE_DKIM` (défaut `true`) : vérifie la signature DKIM de chaque mail entrant ; sans signature valide et alignée sur le domaine du `From`, le mail est marqué lu et ignoré (protège `MAIL_ALLOW_FROM` du spoofing du `From`). Nécessite que le serveur IMAP conserve les en-têtes `DKIM-Signature` d'origine ; la clé publique est récupérée par DNS.
 - `MAIL_MAX_BODY_CHARS` : troncature du corps du mail transmis au LLM (protection contre les mails abusivement longs).
 

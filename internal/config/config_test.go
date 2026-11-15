@@ -122,3 +122,17 @@ func TestVoiceTTSConfigDefaultsAndOverrides(t *testing.T) {
 		t.Errorf("surcharges : enabled=%v cmd=%v", c.VoiceTTSEnabled, c.VoiceTTSCmd)
 	}
 }
+
+func TestRequireMailRefusesEmptyAllowFrom(t *testing.T) {
+	c := Config{
+		IMAPHost: "h", IMAPUser: "u", IMAPPassword: "p", IMAPTLS: true,
+		SMTPHost: "h", SMTPUser: "u", SMTPPassword: "p", SMTPFrom: "f@x.com",
+	}
+	if err := c.RequireMail(); err == nil {
+		t.Fatal("MAIL_ALLOW_FROM vide doit être refusé")
+	}
+	c.MailAllowFrom = []string{"a@x.com"}
+	if err := c.RequireMail(); err != nil {
+		t.Fatalf("configuration valide refusée: %v", err)
+	}
+}

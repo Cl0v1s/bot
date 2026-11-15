@@ -54,6 +54,21 @@ import (
 // a fait échouer, avant ce correctif, la synchronisation d'un fichier qui
 // nous intéressait vraiment, situé plus loin dans le même parcours).
 func GrantDirectory(dir string) error {
+	// Racine résolue UNE fois (liens symboliques de dir compris) : tout le
+	// reste — garde-fou, parcours, confinement — travaille sur ce chemin
+	// canonique, jamais sur une cible qui pourrait changer entre-temps.
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return fmt.Errorf("résolution de %q: %w", dir, err)
+	}
+	if root, err = filepath.Abs(root); err != nil {
+		return err
+	}
+	if err := checkGrantable(root); err != nil {
+		return err
+	}
+	dir = root
+
 	grp, err := user.LookupGroup(Group)
 	if err != nil {
 		return fmt.Errorf("groupe %q introuvable (le sandbox a-t-il été configuré ?): %w", Group, err)
@@ -157,38 +172,24 @@ func GrantDirectory(dir string) error {
 			return nil
 		}
 
-		// best-effort à partir d'ici, pour CE chemin précis : un chown/chmod
-		// qui échoue (ex: le fichier vient de disparaître entre le listing
-		// et l'appel — TOCTOU banal dans un dossier partagé et volatil comme
-		// /tmp, où d'autres processus créent/suppriment sans arrêt des
-		// fichiers qui n'ont rien à voir avec nous) ne doit jamais
-		// interrompre tout le parcours (filepath.WalkDir s'arrête net à la
-		// première erreur remontée par le callback) : ça laisserait le
-		// reste de l'arborescence — tout ce qui vient après, dans l'ordre
-		// de parcours, potentiellement le fichier qu'on voulait vraiment
-		// accorder — sans les droits nécessaires, à cause d'un fichier sans
-		// rapport. Observé en pratique : une course avec un cookie temporaire
-		// Steam dans /tmp a empêché la resynchronisation d'un fichier
-		// fraîchement écrit par write_file juste après lui dans le parcours.
-		if err := os.Chown(path, -1, gid); err != nil {
-			log.Printf("sandbox: changement de groupe de %q ignoré (best-effort) : %v", path, err)
-			if skipContent {
+		// best-effort à partir d'ici, pour CE chemin précis : une erreur ne
+		// doit jamais interrompre tout le parcours (filepath.WalkDir
+		// s'arrête net à la première erreur remontée par le callback) —
+		// typiquement un fichier qui disparaît entre le listing et l'appel
+		// dans un dossier volatil comme /tmp.
+		//
+		// L'entrée est ouverte SANS suivre de lien symbolique, puis fchown /
+		// fchmod agissent sur le descripteur : un fichier remplacé par un
+		// lien entre le listing et ici (course avec un processus du compte
+		// sandbox, qui a le droit d'écriture sur ces répertoires) ne peut
+		// plus rediriger le chgrp / g+rw vers sa cible (~/.bashrc, ou ~
+		// entier via un sous-répertoire remplacé par un lien).
+		if err := grantEntry(path, dir, gid); err != nil {
+			log.Printf("sandbox: %q ignoré (best-effort) : %v", path, err)
+			if d.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
-		}
-
-		mode := info.Mode().Perm()
-		if d.IsDir() {
-			mode |= 0o070 // rwx pour le groupe
-		} else {
-			mode |= 0o060        // rw pour le groupe
-			if mode&0o100 != 0 { // exécutable pour le propriétaire -> aussi pour le groupe
-				mode |= 0o010
-			}
-		}
-		if err := os.Chmod(path, mode); err != nil {
-			log.Printf("sandbox: changement des droits de %q ignoré (best-effort) : %v", path, err)
 		}
 		if skipContent {
 			return fs.SkipDir
@@ -204,11 +205,19 @@ func GrantDirectory(dir string) error {
 
 	// setgid sur le répertoire racine accordé : les fichiers créés dedans
 	// par la suite héritent automatiquement du groupe Group.
-	info, err := os.Stat(dir)
+	f, err := openNoFollow(dir)
 	if err != nil {
 		return err
 	}
-	if err := os.Chmod(dir, info.Mode().Perm()|os.ModeSetgid); err != nil {
+	defer f.Close()
+	if err := verifyWithinRoot(f, dir, dir); err != nil {
+		return err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if err := f.Chmod(info.Mode().Perm() | os.ModeSetgid); err != nil {
 		return fmt.Errorf("pose du bit setgid sur %q: %w", dir, err)
 	}
 

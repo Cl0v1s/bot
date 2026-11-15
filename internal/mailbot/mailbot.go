@@ -4,6 +4,7 @@ package mailbot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -83,8 +84,19 @@ type Options struct {
 	// Initialisé automatiquement si nil par Run ; en mémoire du process.
 	Failures map[string]int
 
+	// pendingReplies : réponse déjà générée (outils exécutés) dont l'envoi a
+	// échoué, par mailKey. Au poll suivant on ne renvoie que l'envoi, sans
+	// relancer l'agent : sinon chaque tentative rejouerait tous les effets de
+	// bord des outils (commandes, écritures de fichiers...).
+	pendingReplies map[string]string
+	// processed : Message-ID déjà traités (borné, voir markProcessed), pour ne
+	// pas ré-exécuter un mail légitime rejoué. En mémoire : perdu au
+	// redémarrage (la fenêtre de fraîcheur de parseRaw borne alors le rejeu).
+	processed map[string]time.Time
+
 	// AllowFrom : liste blanche d'adresses (en minuscules) autorisées à
-	// déclencher une réponse automatique. Vide = pas de filtre.
+	// déclencher une réponse automatique. OBLIGATOIRE : vide, Run refuse de
+	// démarrer et isAllowed refuse tout le monde.
 	AllowFrom    []string
 	MaxBodyChars int
 
@@ -124,7 +136,7 @@ func logBlock(title, body string) {
 
 func (o Options) isAllowed(fromAddress string) bool {
 	if len(o.AllowFrom) == 0 {
-		return true
+		return false // jamais de mode "tout le monde"
 	}
 	fromAddress = strings.ToLower(fromAddress)
 	for _, allowed := range o.AllowFrom {
@@ -219,6 +231,9 @@ func (o Options) getOrCreateConversation(senderAddr, subject string) *convo.Conv
 // Run boucle indéfiniment (jusqu'à annulation du contexte) en interrogeant
 // la boîte mail toutes les PollInterval.
 func Run(ctx context.Context, client *llm.Client, opts Options) error {
+	if len(opts.AllowFrom) == 0 {
+		return fmt.Errorf("mailbot: AllowFrom (MAIL_ALLOW_FROM) est vide : refus de démarrer, une liste d'expéditeurs autorisés est obligatoire")
+	}
 	log.Printf("mailbot: démarrage — boîte %s@%s, poll toutes les %s", opts.IMAPUser, opts.imapAddr(), opts.PollInterval)
 
 	if opts.Conversations == nil {
@@ -229,6 +244,8 @@ func Run(ctx context.Context, client *llm.Client, opts Options) error {
 	if opts.Failures == nil {
 		opts.Failures = make(map[string]int)
 	}
+	opts.pendingReplies = make(map[string]string)
+	opts.processed = make(map[string]time.Time)
 
 	ticker := time.NewTicker(opts.PollInterval)
 	defer ticker.Stop()
@@ -288,7 +305,7 @@ func pollOnce(ctx context.Context, client *llm.Client, opts Options) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := handleMessage(ctx, client, ic, opts, seq); err != nil {
+		if err := safeHandleMessage(ctx, client, ic, opts, seq); err != nil {
 			log.Printf("mailbot: erreur sur le message #%d: %v", seq, err)
 		}
 	}
@@ -331,36 +348,69 @@ func (o Options) distillPending(ctx context.Context) {
 	}
 }
 
+// safeHandleMessage convertit un panic (parsing d'un mail malformé, outil...)
+// en erreur comptabilisée : un seul mail ne doit pas faire tomber le bot, et
+// un mail "poison" est ensuite abandonné comme toute autre erreur de lecture.
+func safeHandleMessage(ctx context.Context, client *llm.Client, ic *imapclient.Client, opts Options, seq int) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = opts.failOrDrop(ic, seq, fmt.Sprintf("seq:%d#panic", seq), maxIngestFailures, fmt.Errorf("panic: %v", r))
+		}
+	}()
+	return handleMessage(ctx, client, ic, opts, seq)
+}
+
 func handleMessage(ctx context.Context, client *llm.Client, ic *imapclient.Client, opts Options, seq int) error {
 	raw, err := ic.FetchRFC822(seq)
 	if err != nil {
-		return fmt.Errorf("fetch: %w", err)
+		return opts.failOrDrop(ic, seq, fmt.Sprintf("seq:%d#fetch", seq), maxIngestFailures, fmt.Errorf("fetch: %w", err))
 	}
 
 	parsed, err := parseRaw(raw)
 	if err != nil {
-		return fmt.Errorf("parsing: %w", err)
-	}
-	log.Printf("mailbot: traitement du mail de %s — %q", parsed.From, parsed.Subject)
-
-	senderAddr := extractAddress(parsed.From)
-	if opts.RequireDKIM {
-		domain, err := verifyDKIM(raw, parsed.From)
-		if err != nil {
-			log.Printf("mailbot: DKIM refusé pour %s (%v), mail ignoré", senderAddr, err)
+		if errors.Is(err, errRejectedMail) {
+			// Refus définitif (ex: deux From) : inutile de retenter.
+			log.Printf("mailbot: %v, mail ignoré", err)
 			if err := ic.MarkSeen(seq); err != nil {
 				return fmt.Errorf("marquage lu: %w", err)
 			}
 			return nil
 		}
-		log.Printf("mailbot: DKIM valide (d=%s)", domain)
+		return opts.failOrDrop(ic, seq, fmt.Sprintf("seq:%d#parse", seq), maxIngestFailures, fmt.Errorf("parsing: %w", err))
 	}
-	if !opts.isAllowed(senderAddr) {
-		log.Printf("mailbot: expéditeur %s non autorisé (allowFrom), mail ignoré", senderAddr)
+	log.Printf("mailbot: traitement du mail de %s — %q", parsed.From, parsed.Subject)
+
+	ignore := func(format string, args ...any) error {
+		log.Printf("mailbot: "+format, args...)
 		if err := ic.MarkSeen(seq); err != nil {
 			return fmt.Errorf("marquage lu: %w", err)
 		}
 		return nil
+	}
+
+	senderAddr := extractAddress(parsed.From)
+	if opts.RequireDKIM {
+		domain, err := verifyDKIM(raw, parsed.From)
+		if err != nil {
+			return ignore("DKIM refusé pour %s (%v), mail ignoré", senderAddr, err)
+		}
+		log.Printf("mailbot: DKIM valide (d=%s)", domain)
+	}
+	if !opts.isAllowed(senderAddr) {
+		return ignore("expéditeur %s non autorisé (allowFrom), mail ignoré", senderAddr)
+	}
+	if auto, why := parsed.automated(); auto {
+		return ignore("mail automatique de %s (%s), ignoré sans réponse", senderAddr, why)
+	}
+	mailID := mailKey(parsed.MessageID, seq)
+	if _, dup := opts.processed[parsed.MessageID]; dup {
+		return ignore("Message-ID %s déjà traité (rejeu ?), mail ignoré", parsed.MessageID)
+	}
+
+	// Réponse déjà générée lors d'un poll précédent mais jamais envoyée :
+	// on ne refait que l'envoi (voir Options.pendingReplies).
+	if pending, ok := opts.pendingReplies[mailID]; ok {
+		return opts.deliver(ic, seq, parsed, senderAddr, pending)
 	}
 
 	body := parsed.Body
@@ -422,11 +472,78 @@ func handleMessage(ctx context.Context, client *llm.Client, ic *imapclient.Clien
 	logBlock(fmt.Sprintf("réponse mail › à %s", senderAddr), reply)
 	// La liste des accès n'est ajoutée qu'au mail envoyé, pas à l'historique
 	// de la conversation (déjà alimenté par agent.Run avec la réponse seule).
-	err = opts.sendReply(ic, seq, parsed, senderAddr, reply+accesses.format())
-	if err == nil && opts.Distiller != nil {
+	full := reply + accesses.format()
+	// Mémorisée AVANT l'envoi : si celui-ci échoue, le poll suivant ne renvoie
+	// que cette réponse au lieu de relancer l'agent et ses outils.
+	opts.pendingReplies[mailID] = full
+	if err := opts.deliver(ic, seq, parsed, senderAddr, full); err != nil {
+		return err
+	}
+	if opts.Distiller != nil {
 		opts.pendingDistill[threadKey(senderAddr, parsed.Subject)] = true
 	}
-	return err
+	return nil
+}
+
+// maxIngestFailures : échecs tolérés pour la lecture/le parsing d'un même mail
+// avant de le marquer lu (sinon un mail "poison" est retenté à chaque poll,
+// indéfiniment). maxSendFailures : idem pour l'envoi de la réponse (SMTP).
+const (
+	maxIngestFailures = 3
+	maxSendFailures   = 5
+)
+
+// failOrDrop comptabilise un échec non lié au LLM (lecture, parsing, envoi) :
+// tant que max n'est pas atteint, retourne l'erreur en laissant le mail non
+// lu ; ensuite, le marque lu et l'abandonne.
+func (o Options) failOrDrop(ic *imapclient.Client, seq int, key string, max int, cause error) error {
+	o.Failures[key]++
+	if o.Failures[key] < max {
+		return fmt.Errorf("%w (tentative %d/%d, nouvel essai au prochain poll)", cause, o.Failures[key], max)
+	}
+	delete(o.Failures, key)
+	log.Printf("mailbot: abandon du message #%d après %d échecs (%v) — marqué lu", seq, max, cause)
+	if err := ic.MarkSeen(seq); err != nil {
+		return fmt.Errorf("marquage lu: %w", err)
+	}
+	return cause
+}
+
+// deliver envoie la réponse et, en cas de succès, enregistre le mail comme
+// traité. Un échec d'envoi est comptabilisé : au bout de maxSendFailures, le
+// mail est marqué lu et la réponse abandonnée.
+func (o Options) deliver(ic *imapclient.Client, seq int, parsed *parsedMail, senderAddr, body string) error {
+	mailID := mailKey(parsed.MessageID, seq)
+	if err := o.sendReply(ic, seq, parsed, senderAddr, body); err != nil {
+		if abandoned := o.Failures[mailID+"#send"]+1 >= maxSendFailures; abandoned {
+			delete(o.pendingReplies, mailID)
+		}
+		return o.failOrDrop(ic, seq, mailID+"#send", maxSendFailures, err)
+	}
+	delete(o.Failures, mailID+"#send")
+	delete(o.pendingReplies, mailID)
+	o.markProcessed(parsed.MessageID)
+	return nil
+}
+
+// maxProcessedIDs : taille max du registre des Message-ID traités.
+const maxProcessedIDs = 2000
+
+func (o Options) markProcessed(messageID string) {
+	if messageID == "" {
+		return
+	}
+	if len(o.processed) >= maxProcessedIDs {
+		var oldestID string
+		var oldest time.Time
+		for id, t := range o.processed {
+			if oldestID == "" || t.Before(oldest) {
+				oldestID, oldest = id, t
+			}
+		}
+		delete(o.processed, oldestID)
+	}
+	o.processed[messageID] = time.Now()
 }
 
 // handleLLMFailure comptabilise un échec de génération pour ce mail. Tant
@@ -474,12 +591,13 @@ func (o Options) sendReply(ic *imapclient.Client, seq int, parsed *parsedMail, s
 	}
 
 	err := o.SMTP.Send(smtpclient.Mail{
-		To:         senderAddr,
-		Subject:    parsed.Subject,
-		Body:       plain,
-		HTML:       htmlBody,
-		InReplyTo:  parsed.MessageID,
-		References: references,
+		To:          senderAddr,
+		Subject:     parsed.Subject,
+		Body:        plain,
+		HTML:        htmlBody,
+		InReplyTo:   parsed.MessageID,
+		References:  references,
+		AutoReplied: true,
 	})
 	if err != nil {
 		return fmt.Errorf("envoi réponse: %w", err)

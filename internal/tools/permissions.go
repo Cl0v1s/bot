@@ -455,14 +455,6 @@ func resyncGranted(abs string) error {
 	return nil
 }
 
-// tooBroadDirs : répertoires système jamais accordables tels quels (voir
-// checkNotTooBroad) — leurs sous-répertoires restent accordables.
-var tooBroadDirs = []string{
-	"/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/opt",
-	"/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/tmp", "/usr", "/var",
-	"/var/home", "/Users", "/Applications", "/Library", "/System", "/private",
-}
-
 // checkNotTooBroad refuse d'accorder la racine, un répertoire système, le
 // répertoire personnel de l'utilisateur ou l'un de ses ancêtres : en mode
 // sandbox, un octroi rend TOUT le contenu accessible au compte sandbox
@@ -473,7 +465,7 @@ var tooBroadDirs = []string{
 // précis.
 func checkNotTooBroad(abs string) error {
 	broad := false
-	for _, d := range tooBroadDirs {
+	for _, d := range sandbox.TooBroadDirs {
 		if c, err := canonicalPath(d); err == nil && c == abs {
 			broad = true
 		}

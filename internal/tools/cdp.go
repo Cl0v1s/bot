@@ -149,7 +149,7 @@ type cdpTarget struct {
 // dépendance Go existante : cohérent avec le reste du fichier (fetchWithFirefox
 // est, de la même façon, sans dépendance externe au-delà de la bibliothèque
 // standard).
-func fetchWithChromeCDP(ctx context.Context, bin, target string, maxMediaBytes int) (browserFetchResult, error) {
+func fetchWithChromeCDP(ctx context.Context, bin, target string, maxMediaBytes int, proxyAddr string) (browserFetchResult, error) {
 	port, err := freeLocalPort()
 	if err != nil {
 		return browserFetchResult{}, fmt.Errorf("recherche d'un port libre pour le debug Chrome: %w", err)
@@ -182,6 +182,15 @@ func fetchWithChromeCDP(ctx context.Context, bin, target string, maxMediaBytes i
 		// navigator.webdriver = false (au lieu de true en mode automatisé).
 		"--disable-blink-features=AutomationControlled",
 		fmt.Sprintf("--remote-debugging-port=%d", port),
+		// Tout le trafic via le proxy de filtrage SSRF (voir ssrfProxy).
+		// "<-loopback>" retire l'exception implicite de Chrome pour
+		// localhost/127.0.0.1/::1 : sans lui, une redirection vers le
+		// loopback contournerait le proxy. QUIC (UDP) et WebRTC ne passent
+		// pas par un proxy HTTP : coupés pour ne laisser aucune voie directe.
+		"--proxy-server=http://"+proxyAddr,
+		"--proxy-bypass-list=<-loopback>",
+		"--disable-quic",
+		"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
 		"--user-data-dir="+userDataDir,
 		"about:blank",
 	)

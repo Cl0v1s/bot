@@ -81,7 +81,14 @@ func (r *Registry) Specs() []llm.Tool {
 }
 
 // Call exécute l'outil nommé name avec les arguments JSON bruts.
-func (r *Registry) Call(ctx context.Context, name, argsJSON string) (string, error) {
+func (r *Registry) Call(ctx context.Context, name, argsJSON string) (result string, err error) {
+	// Un panic dans un outil ne doit pas tuer tout le programme (ni laisser le
+	// terminal en mode brut) : il devient une erreur d'outil, que le modèle voit.
+	defer func() {
+		if rec := recover(); rec != nil {
+			result, err = "", fmt.Errorf("panic dans l'outil %q: %v", name, rec)
+		}
+	}()
 	if r == nil {
 		return "", fmt.Errorf("outil %q inconnu (aucun outil enregistré)", name)
 	}

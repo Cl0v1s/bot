@@ -481,6 +481,18 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 		}
 
 		for _, tc := range msg.ToolCalls {
+			// Annulé (Ctrl+C...) en cours de lot : les appels restants ne sont
+			// PAS exécutés (un edit_file/create_file ne regarde pas ctx et
+			// s'appliquerait quand même), mais chacun reçoit son résultat
+			// "tool" pour respecter le contrat « une réponse par tool_call ».
+			if ctx.Err() != nil {
+				conv.AppendRaw(llm.Message{
+					Role:       "tool",
+					ToolCallID: tc.ID,
+					Content:    "erreur: appel annulé avant exécution (interruption par l'utilisateur)",
+				})
+				continue
+			}
 			if onEvent != nil {
 				onEvent(Event{Kind: EventToolCall, Tool: tc.Function.Name, Args: tc.Function.Arguments})
 			}

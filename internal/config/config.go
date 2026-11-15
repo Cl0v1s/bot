@@ -76,14 +76,15 @@ type Config struct {
 	PollInterval time.Duration
 
 	// MailAllowFrom : liste blanche d'adresses autorisées à déclencher une
-	// réponse automatique (vide = toutes les adresses sont autorisées).
+	// réponse automatique. OBLIGATOIRE et non vide en mode mail (voir
+	// RequireMail) : il n'existe aucun mode "tout le monde".
 	MailAllowFrom    []string
 	MailMaxBodyChars int  // troncature du corps du mail transmis au LLM
 	MailRequireDKIM  bool // ignorer les mails sans signature DKIM valide alignée sur le From
 
 	// Tools (function calling)
 	ChatToolsEnabled bool // mode chat : shell + fichiers + http (supervisé par un humain)
-	MailToolsEnabled bool // mode mail : uniquement lecture fichier + http (jamais shell/écriture, contenu non fiable)
+	MailToolsEnabled bool // mode mail : outils (dont shell/écriture selon la configuration) exposés à des mails d'expéditeurs autorisés — contenu non fiable, voir main.go
 
 	// SandboxUserEnabled : si vrai, run_shell (mode chat uniquement) est
 	// exécuté sous le compte système restreint "llm" (voir internal/sandbox)
@@ -651,6 +652,9 @@ func (c Config) RequireMail() error {
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("variables d'environnement manquantes pour le mode mail: %s", strings.Join(missing, ", "))
+	}
+	if len(c.MailAllowFrom) == 0 {
+		return fmt.Errorf("MAIL_ALLOW_FROM est vide : refusé — le mode mail n'accepte que des expéditeurs explicitement listés (adresses séparées par des virgules)")
 	}
 	if !c.IMAPTLS {
 		return fmt.Errorf("IMAP_TLS=false refusé : TLS obligatoire pour IMAP")

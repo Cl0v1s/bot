@@ -32,6 +32,9 @@ type Mail struct {
 	HTML       string // corps HTML optionnel : le mail devient multipart/alternative
 	InReplyTo  string // Message-ID du mail auquel on répond, optionnel
 	References string // en-tête References, optionnel
+	// AutoReplied : ajoute "Auto-Submitted: auto-replied" (RFC 3834), pour que
+	// le destinataire (souvent un autre robot) n'y réponde pas en boucle.
+	AutoReplied bool
 }
 
 func (c *Client) addr() string {
@@ -144,6 +147,9 @@ func buildMessage(from string, m Mail) []byte {
 	fmt.Fprintf(&b, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", m.Subject))
 	fmt.Fprintf(&b, "Date: %s\r\n", time.Now().Format(time.RFC1123Z))
 	fmt.Fprintf(&b, "Message-Id: %s\r\n", newMessageID(from))
+	if m.AutoReplied {
+		b.WriteString("Auto-Submitted: auto-replied\r\n")
+	}
 	if m.InReplyTo != "" {
 		fmt.Fprintf(&b, "In-Reply-To: %s\r\n", m.InReplyTo)
 	}

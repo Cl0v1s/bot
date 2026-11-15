@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -569,18 +570,26 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 				voiceSess.Speak(reply)
 			}
 		}
+		// reqCtx est propre à ce tour : un Ctrl+C pendant son exécution
+		// n'annule que lui (endReq désarme l'annulation dès qu'il se
+		// termine, pour qu'un Ctrl+C ultérieur au prompt quitte le
+		// programme au lieu de casser silencieusement les tours
+		// suivants). Armé ICI, de façon synchrone, avant le go : armé dans la
+		// goroutine, un Ctrl+C tapé juste après l'envoi arrivait avant
+		// l'armement et tuait le programme au lieu d'annuler le tour.
+		reqCtx, endReq := interrupt.begin(ctx)
 		go func() {
 			cancelled := false
 			defer func() { doneCh <- cancelled }()
+			defer func() {
+				if r := recover(); r != nil {
+					cancelled = false
+					errorLine("[panic interne : %v]\n%s", r, debug.Stack())
+				}
+			}()
+			defer endReq()
 
 			conv.AddUser(line)
-			// reqCtx est propre à ce tour : un Ctrl+C pendant son exécution
-			// n'annule que lui (endReq désarme l'annulation dès qu'il se
-			// termine, pour qu'un Ctrl+C ultérieur au prompt quitte le
-			// programme au lieu de casser silencieusement les tours
-			// suivants).
-			reqCtx, endReq := interrupt.begin(ctx)
-			defer endReq()
 
 			// thinking : indicateur affiché dès l'envoi de la requête au
 			// modèle, effacé dès la toute première sortie produite (premier
@@ -775,6 +784,12 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		go func() {
 			cancelled := false
 			defer func() { doneCh <- cancelled }()
+			defer func() {
+				if r := recover(); r != nil {
+					cancelled = false
+					errorLine("[panic interne : %v]\n%s", r, debug.Stack())
+				}
+			}()
 			defer endReq()
 			defer cancelCompact()
 
@@ -819,6 +834,12 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		go func() {
 			cancelled := false
 			defer func() { doneCh <- cancelled }()
+			defer func() {
+				if r := recover(); r != nil {
+					cancelled = false
+					errorLine("[panic interne : %v]\n%s", r, debug.Stack())
+				}
+			}()
 			defer endReq()
 			defer cancelOnto()
 
@@ -840,11 +861,16 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 	// LLM : la sortie est affichée puis ajoutée à la conversation comme
 	// message utilisateur, pour que le modèle la connaisse au tour suivant.
 	dispatchDirect := func(line string) {
+		reqCtx, endReq := interrupt.begin(ctx) // synchrone : voir dispatchTurn
 		go func() {
 			cancelled := false
 			defer func() { doneCh <- cancelled }()
-
-			reqCtx, endReq := interrupt.begin(ctx)
+			defer func() {
+				if r := recover(); r != nil {
+					cancelled = false
+					errorLine("[panic interne : %v]\n%s", r, debug.Stack())
+				}
+			}()
 			defer endReq()
 
 			output, err := runDirectCommand(reqCtx, line)
@@ -894,6 +920,15 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 	// avant même le début de la boucle, plus haut).
 	chatLinesCh := make(chan chatLine, 64)
 	go func() {
+		// Un panic ici (autre goroutine que celle du REPL) ne passerait pas par
+		// le defer editor.restore() de la boucle principale : terminal laissé en
+		// mode brut. On le restaure, puis le panic repart tel quel.
+		defer func() {
+			if r := recover(); r != nil {
+				editor.restore()
+				panic(r)
+			}
+		}()
 		for {
 			rawLine, ok := readLine()
 			if !ok {
@@ -941,6 +976,12 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 				}
 			}
 			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						editor.restore()
+						panic(r)
+					}
+				}()
 				for {
 					select {
 					case text := <-sess.Transcripts():
@@ -1061,9 +1102,17 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			dctx, cancel := context.WithCancel(ctx)
 			distillCancel, distilling, dirty = cancel, true, false
 			go func() {
-				st, err := distiller.Run(dctx, snapshot)
-				cancel()
-				distillCh <- distillResult{stats: st, err: err, last: tail}
+				res := distillResult{last: tail}
+				// Toujours répondre sur distillCh, même sur panic : sinon
+				// "distilling" resterait vrai pour toujours.
+				defer func() {
+					if r := recover(); r != nil {
+						res.err = fmt.Errorf("panic: %v", r)
+					}
+					cancel()
+					distillCh <- res
+				}()
+				res.stats, res.err = distiller.Run(dctx, snapshot)
 			}()
 
 		case r := <-distillCh:

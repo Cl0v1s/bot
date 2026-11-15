@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,6 +40,16 @@ type Message struct {
 // FinishReasonLength : finish_reason d'une génération interrompue par la
 // limite de tokens de sortie (max_tokens) plutôt que terminée normalement.
 const FinishReasonLength = "length"
+
+const (
+	// maxErrorBodyBytes / maxResponseBodyBytes : bornes de lecture des corps
+	// HTTP (un serveur défaillant ne doit pas pouvoir saturer la mémoire).
+	maxErrorBodyBytes    = 1 << 20
+	maxResponseBodyBytes = 64 << 20
+	// maxStreamToolCalls : index de tool_call maximal accepté en streaming (un
+	// index énorme ferait allouer une tranche de la taille de l'index).
+	maxStreamToolCalls = 64
+)
 
 // Tool décrit une fonction proposée au LLM (format OpenAI "function tool").
 type Tool struct {
@@ -241,7 +252,7 @@ func (c *Client) tryLoadModel(ctx context.Context) error {
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("chargement automatique du modèle %q refusé (status %d): %s", c.Model, resp.StatusCode, string(body))
 	}
@@ -305,7 +316,7 @@ func (c *Client) chatCompletionOnce(ctx context.Context, messages []Message, too
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
 	if err != nil {
 		return Message{}, Usage{}, err
 	}
@@ -466,14 +477,37 @@ func (c *Client) chatCompletionStreamOnce(ctx context.Context, messages []Messag
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}
 
-	resp, err := c.HTTPClient.Do(req)
+	// http.Client.Timeout borne la durée TOTALE de la requête, lecture du
+	// corps comprise : une génération longue en streaming (machine lente,
+	// long raisonnement) serait coupée au bout de LLMTimeout même si les
+	// fragments arrivent régulièrement, et tout le message partiel perdu. Pour
+	// le streaming, on retire ce délai global et on le remplace par un délai
+	// d'INACTIVITÉ (même durée, réarmé à chaque ligne reçue) : seul un flux
+	// réellement silencieux est coupé.
+	streamClient := *c.HTTPClient
+	idle := streamClient.Timeout
+	streamClient.Timeout = 0
+	var idleFired atomic.Bool
+	var watchdog *time.Timer
+	if idle > 0 {
+		watchdog = time.AfterFunc(idle, func() { idleFired.Store(true); cancelReq() })
+		defer watchdog.Stop()
+	}
+	idleErr := func(err error) error {
+		if idleFired.Load() {
+			return fmt.Errorf("flux LLM sans aucune donnée depuis %s (délai d'inactivité dépassé)", idle)
+		}
+		return err
+	}
+
+	resp, err := streamClient.Do(req)
 	if err != nil {
-		return Message{}, Usage{}, err
+		return Message{}, Usage{}, idleErr(err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
 		return Message{}, Usage{}, &statusError{status: resp.StatusCode, body: string(body)}
 	}
 
@@ -490,6 +524,9 @@ func (c *Client) chatCompletionStreamOnce(ctx context.Context, messages []Messag
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
+		if watchdog != nil {
+			watchdog.Reset(idle)
+		}
 		line := scanner.Text()
 		if !strings.HasPrefix(line, "data:") {
 			continue
@@ -567,7 +604,7 @@ func (c *Client) chatCompletionStreamOnce(ctx context.Context, messages []Messag
 			break
 		}
 		for _, tc := range choice.Delta.ToolCalls {
-			if tc.Index < 0 {
+			if tc.Index < 0 || tc.Index >= maxStreamToolCalls {
 				continue
 			}
 			for len(toolCalls) <= tc.Index {
@@ -607,6 +644,16 @@ func (c *Client) chatCompletionStreamOnce(ctx context.Context, messages []Messag
 			cb.OnContent(d)
 		}
 	})
+	// "</think>" orphelin (gabarit qui ouvre <think> dans le prompt) : tout ce
+	// qui précède est du raisonnement émis comme réponse. L'affichage déjà
+	// fait ne se rattrape pas, mais l'historique et la réponse finale, oui —
+	// sans quoi le raisonnement serait renvoyé au modèle comme sa réponse.
+	if tags.hasOrphan {
+		all := content.String()
+		reasoning.WriteString(all[:tags.orphanCut])
+		content.Reset()
+		content.WriteString(all[tags.orphanCut:])
+	}
 	msg := Message{
 		Role:             "assistant",
 		Content:          content.String(),
@@ -615,7 +662,10 @@ func (c *Client) chatCompletionStreamOnce(ctx context.Context, messages []Messag
 		FinishReason:     finishReason,
 	}
 	if err := scanner.Err(); err != nil {
-		return msg, usage, err
+		return msg, usage, idleErr(err)
+	}
+	if idleFired.Load() {
+		return msg, usage, idleErr(nil)
 	}
 	if !done && finishReason == "" {
 		return msg, usage, errStreamTruncated
@@ -629,7 +679,17 @@ func (c *Client) chatCompletionStreamOnce(ctx context.Context, messages []Messag
 type thinkSplitter struct {
 	inThink bool
 	pending string
+
+	seenOpen     bool // un "<think>" a déjà été vu
+	contentBytes int  // octets émis comme réponse jusqu'ici
+	hasOrphan    bool // un "</think>" est apparu sans "<think>" avant lui
+	orphanCut    int  // contentBytes au moment de ce "</think>" orphelin
 }
+
+const (
+	thinkOpen  = "<think>"
+	thinkClose = "</think>"
+)
 
 func (t *thinkSplitter) feed(chunk string, reason, content func(string)) {
 	if chunk == "" {
@@ -638,22 +698,43 @@ func (t *thinkSplitter) feed(chunk string, reason, content func(string)) {
 	buf := t.pending + chunk
 	t.pending = ""
 	for buf != "" {
-		tag := "<think>"
+		// Balises recherchées : en raisonnement, la fermeture ; sinon
+		// l'ouverture — et, tant qu'aucune ouverture n'a été vue, une
+		// fermeture orpheline (gabarit dont le prompt ouvre déjà <think>).
+		tags := []string{thinkOpen}
 		if t.inThink {
-			tag = "</think>"
+			tags = []string{thinkClose}
+		} else if !t.seenOpen && !t.hasOrphan {
+			tags = []string{thinkOpen, thinkClose}
 		}
-		if i := strings.Index(buf, tag); i >= 0 {
-			t.out(buf[:i], reason, content)
-			buf = buf[i+len(tag):]
-			t.inThink = !t.inThink
+		bestIdx, bestTag := -1, ""
+		for _, tag := range tags {
+			if i := strings.Index(buf, tag); i >= 0 && (bestIdx < 0 || i < bestIdx) {
+				bestIdx, bestTag = i, tag
+			}
+		}
+		if bestIdx >= 0 {
+			t.out(buf[:bestIdx], reason, content)
+			buf = buf[bestIdx+len(bestTag):]
+			switch {
+			case bestTag == thinkClose && !t.inThink:
+				t.hasOrphan, t.orphanCut = true, t.contentBytes
+			case bestTag == thinkOpen:
+				t.seenOpen = true
+				t.inThink = true
+			default:
+				t.inThink = false
+			}
 			continue
 		}
-		// retient le plus long suffixe qui est un préfixe de la balise
+		// retient le plus long suffixe qui est un préfixe d'une des balises
 		keep := 0
-		for n := min(len(tag)-1, len(buf)); n > 0; n-- {
-			if strings.HasSuffix(buf, tag[:n]) {
-				keep = n
-				break
+		for _, tag := range tags {
+			for n := min(len(tag)-1, len(buf)); n > keep; n-- {
+				if strings.HasSuffix(buf, tag[:n]) {
+					keep = n
+					break
+				}
 			}
 		}
 		t.out(buf[:len(buf)-keep], reason, content)
@@ -669,6 +750,7 @@ func (t *thinkSplitter) out(d string, reason, content func(string)) {
 	if t.inThink {
 		reason(d)
 	} else {
+		t.contentBytes += len(d)
 		content(d)
 	}
 }
@@ -713,10 +795,16 @@ func ParseReasoningEffort(s string) (string, bool) {
 // au démarrage (llama.cpp/vLLM sans Unsloth), cette méthode est généralement
 // ignorée : aucun modèle n'est déchargé, mais non plus d'erreur retournée.
 func (c *Client) TryUnloadModel(ctx context.Context) error {
+	// Même scission que tryLoadModel : le serveur identifie le modèle chargé
+	// par son chemin sans suffixe ":quant" ; avec le suffixe, il ne le
+	// retrouve pas et ne libère rien.
+	modelPath, _, _ := strings.Cut(c.Model, ":")
 	reqBody, err := json.Marshal(struct {
-		ModelPath string `json:"model_path"`
+		ModelPath         string `json:"model_path"`
+		ForceCancelActive bool   `json:"force_cancel_active,omitempty"`
 	}{
-		ModelPath: c.Model,
+		ModelPath:         modelPath,
+		ForceCancelActive: true,
 	})
 	if err != nil {
 		return err
@@ -737,7 +825,7 @@ func (c *Client) TryUnloadModel(ctx context.Context) error {
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("déchargement du modèle %q refusé (status %d): %s", c.Model, resp.StatusCode, string(body))
 	}

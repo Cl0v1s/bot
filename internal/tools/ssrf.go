@@ -28,6 +28,8 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("240.0.0.0/4"),  // réservé
 	netip.MustParsePrefix("64:ff9b::/96"), // NAT64
+	netip.MustParsePrefix("2002::/16"),    // 6to4 : embarque une IPv4 arbitraire
+	netip.MustParsePrefix("2001::/32"),    // Teredo
 }
 
 // isBlockedIP indique si ip est une destination interdite : privée

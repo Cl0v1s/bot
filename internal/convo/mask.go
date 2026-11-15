@@ -59,9 +59,19 @@ func (c *Conversation) MaskOldToolResults(keep int) int {
 	if keep < 0 {
 		keep = 0
 	}
+	// Les résultats postérieurs au dernier message assistant n'ont pas encore
+	// été lus par le modèle (ils sont la réponse à son dernier lot d'appels) :
+	// les masquer le ferait relancer les mêmes outils en boucle. Ils sont donc
+	// exclus du masquage ET du décompte des "keep plus récents".
+	lastAssistant := -1
+	for i, m := range c.Messages {
+		if m.Role == "assistant" {
+			lastAssistant = i
+		}
+	}
 	var toolIdx []int
 	for i, m := range c.Messages {
-		if m.Role == "tool" {
+		if m.Role == "tool" && i < lastAssistant {
 			toolIdx = append(toolIdx, i)
 		}
 	}

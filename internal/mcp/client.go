@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -122,7 +123,7 @@ func Connect(ctx context.Context, name string, cfg ServerConfig, opts ...Connect
 		}
 	}
 	if cfg.URL != "" {
-		ht := &httpTransport{url: cfg.URL, headers: cfg.Headers, hc: &http.Client{}}
+		ht := &httpTransport{url: cfg.URL, headers: cfg.Headers, hc: newHTTPClient(cfg.Headers, c.Timeout)}
 		if cfg.OAuth != nil {
 			ht.auth = newOAuthSession(name, cfg.URL, *cfg.OAuth, co.oauth)
 		}
@@ -154,6 +155,14 @@ func (c *Client) call(ctx context.Context, method string, params any) (json.RawM
 	c.nextID++
 	id := c.nextID
 	c.mu.Unlock()
+	// Borne chaque appel (initialize et tools/list compris, qui n'en avaient
+	// aucune) : un serveur qui ne répond jamais, ou un flux SSE qui reste
+	// ouvert, ne doit pas bloquer l'appelant indéfiniment.
+	if c.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.Timeout)
+		defer cancel()
+	}
 	return c.t.roundTrip(ctx, rpcRequest{JSONRPC: "2.0", ID: &id, Method: method, Params: params})
 }
 
@@ -383,6 +392,46 @@ func (r rpcResponse) unwrap() (json.RawMessage, error) {
 }
 
 // ---- http (Streamable HTTP) ----
+
+// newHTTPClient construit le client HTTP d'un serveur MCP distant :
+//   - délais de connexion, de handshake TLS et d'attente des en-têtes de
+//     réponse (pas de http.Client.Timeout global : une réponse SSE peut durer,
+//     elle est bornée par le contexte de l'appel — voir Client.call) ;
+//   - redirections : jamais de https vers http, et vers un AUTRE hôte les
+//     en-têtes personnalisés (clés d'API...), Authorization et l'identifiant
+//     de session sont retirés. Go ne retire de lui-même que Authorization,
+//     Cookie et Www-Authenticate, pas les en-têtes de configuration.
+func newHTTPClient(headers map[string]string, headerTimeout time.Duration) *http.Client {
+	if headerTimeout <= 0 {
+		headerTimeout = 60 * time.Second
+	}
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: headerTimeout,
+			IdleConnTimeout:       90 * time.Second,
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("trop de redirections")
+			}
+			first := via[0]
+			if first.URL.Scheme == "https" && req.URL.Scheme != "https" {
+				return fmt.Errorf("redirection de https vers %s refusée", req.URL.Scheme)
+			}
+			if req.URL.Host != first.URL.Host {
+				for k := range headers {
+					req.Header.Del(k)
+				}
+				req.Header.Del("Authorization")
+				req.Header.Del("Mcp-Session-Id")
+			}
+			return nil
+		},
+	}
+}
 
 type httpTransport struct {
 	url     string
