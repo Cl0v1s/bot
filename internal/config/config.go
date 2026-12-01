@@ -183,6 +183,14 @@ type Config struct {
 	// de fusion (0 < s <= 1).
 	OntologyEmbeddingModel     string
 	OntologyRelationSimilarity float64
+	// OntologyNERModel / OntologyPOSModel : modèles ONNX (dépôts Hugging Face)
+	// d'entités nommées et d'étiquetage morpho-syntaxique, exécutés sur CPU
+	// (voir internal/localnlp), qui identifient les concepts clés du message
+	// de l'utilisateur pour le rappel automatique de la mémoire (voir
+	// ontology.Store.Annotate). "" = ce modèle est désactivé ; les deux
+	// vides : heuristiques seules.
+	OntologyNERModel string
+	OntologyPOSModel string
 
 	// Voice* / STT* : commande vocale du mode chat (voir internal/voice).
 	// VoiceRecordCmd : commande de capture qui écrit du PCM s16 mono 16 kHz
@@ -224,16 +232,6 @@ func (c Config) ScratchpadDir() string {
 	return filepath.Join(c.WorkspaceDir, "scratchpad")
 }
 
-// MemoryFile retourne le chemin du fichier "MEMORY.md" à la racine du
-// workspace : mémoire long terme du modèle, à la fois consultable et
-// modifiable par lui (read_file/write_file, voir agent.WorkspacePrompt) et
-// alimentée automatiquement par convo.Conversation.Compact quand elle
-// identifie quelque chose qui mérite de survivre à la conversation en
-// cours.
-func (c Config) MemoryFile() string {
-	return filepath.Join(c.WorkspaceDir, "MEMORY.md")
-}
-
 // OntologyFile retourne le chemin de la base du graphe de connaissances
 // (ontology.db), à la racine du workspace.
 func (c Config) OntologyFile() string {
@@ -271,9 +269,9 @@ func ConfigFilePath() string {
 
 // EnsureConfigFile crée path avec defaultContent s'il est absent — jamais
 // s'il existe déjà, y compris vidé/modifié par l'utilisateur (même principe
-// que skills.EnsureDefaults/MEMORY.md). Au tout premier lancement, ça
+// que skills.EnsureDefaults). Au tout premier lancement, ça
 // initialise la configuration avec des valeurs d'exemple plutôt que de
-// démarrer sans aucun fichier. Mode 0600 (pas 0644 comme MEMORY.md) : ce
+// démarrer sans aucun fichier. Mode 0600 (pas 0644) : ce
 // fichier contient potentiellement des secrets (clé API, mots de passe
 // IMAP/SMTP...).
 func EnsureConfigFile(path string, defaultContent []byte) error {
@@ -453,9 +451,9 @@ func Load() Config {
 		contextKeepLast = 6
 	}
 
-	contextMaskAt, err := strconv.ParseFloat(getenv("CONTEXT_MASK_AT", "0.5"), 64)
+	contextMaskAt, err := strconv.ParseFloat(getenv("CONTEXT_MASK_AT", "0.7"), 64)
 	if err != nil || contextMaskAt < 0 || contextMaskAt > 1 {
-		contextMaskAt = 0.5
+		contextMaskAt = 0.7
 	}
 
 	contextKeepToolRes, err := strconv.Atoi(getenv("CONTEXT_KEEP_TOOL_RESULTS", "4"))
@@ -537,7 +535,7 @@ func Load() Config {
 		LLMBaseURL:       getenv("LLM_BASE_URL", "http://localhost:8080/v1"),
 		LLMAPIKey:        getenvAllowEmpty("LLM_API_KEY", "sk-local"),
 		LLMModel:         getenv("LLM_MODEL", "local-model"),
-		SystemPrompt:     getenv("SYSTEM_PROMPT", "Tu es un assistant utile et concis."),
+		SystemPrompt:     getenv("SYSTEM_PROMPT", "Tu es un assistant utile et concis. Réponds dans la langue de l'utilisateur. Si tu ne sais pas ou n'as pas pu faire quelque chose, dis-le clairement plutôt que d'inventer. N'annonce jamais une action que tu n'as pas réellement effectuée."),
 		LLMTimeout:       llmTimeout,
 		LLMMaxTokens:     llmMaxTokens,
 		LLMMaxRetries:    llmMaxRetries,
@@ -609,6 +607,8 @@ func Load() Config {
 		OntologyOrphanDays:   ontologyOrphanDays,
 
 		OntologyEmbeddingModel:     getenv("ONTOLOGY_EMBEDDING_MODEL", ""),
+		OntologyNERModel:           getenvAllowEmpty("ONTOLOGY_NER_MODEL", "Xenova/distilbert-base-multilingual-cased-ner-hrl"),
+		OntologyPOSModel:           getenvAllowEmpty("ONTOLOGY_POS_MODEL", "Xenova/french-camembert-postag-model"),
 		OntologyRelationSimilarity: ontologyRelSim,
 
 		VoiceEnabled:          getenvBool("VOICE_ENABLED", false),

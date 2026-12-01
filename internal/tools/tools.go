@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -128,4 +129,23 @@ func requireAbsolutePath(paramName, path string) error {
 		return fmt.Errorf("paramètre %q invalide : %q n'est pas un chemin absolu (les chemins relatifs ne sont pas acceptés)", paramName, path)
 	}
 	return nil
+}
+
+// cleanModelPath normalise un chemin produit par un modèle : retire les
+// guillemets/apostrophes englobants et les espaces de bord, et déséchappe les
+// "\ " façon shell (Mon\ fichier.txt) — mais seulement si le chemin littéral
+// n'existe pas, pour ne jamais déformer un vrai nom contenant un antislash.
+func cleanModelPath(p string) string {
+	p = strings.TrimSpace(p)
+	if len(p) >= 2 {
+		if q := p[0]; (q == '"' || q == '\'') && p[len(p)-1] == q {
+			p = strings.TrimSpace(p[1 : len(p)-1])
+		}
+	}
+	if strings.Contains(p, `\ `) {
+		if _, err := os.Lstat(p); err != nil {
+			p = strings.ReplaceAll(p, `\ `, " ")
+		}
+	}
+	return p
 }

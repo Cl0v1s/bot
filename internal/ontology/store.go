@@ -11,6 +11,7 @@ package ontology
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/url"
 	"sort"
 	"strings"
@@ -38,6 +39,7 @@ const (
 	// inonder la base.
 	maxEntitiesPerApply  = 60
 	maxRelationsPerApply = 120
+	maxNotesPerApply     = 10
 )
 
 // Entity est un concept identifié dans une conversation.
@@ -57,8 +59,17 @@ type Relation struct {
 
 // Extraction est le résultat d'une analyse de conversation.
 type Extraction struct {
-	Entities  []Entity   `json:"entities"`
-	Relations []Relation `json:"relations"`
+	Entities  []Entity       `json:"entities"`
+	Relations []Relation     `json:"relations"`
+	Notes     []NoteProposal `json:"notes"`
+}
+
+// NoteProposal : note à rattacher à un concept (voir Note), éventuellement en
+// remplacement de notes existantes (ids, ou SupersedeAll).
+type NoteProposal struct {
+	Concept    string   `json:"concept"`
+	Text       string   `json:"text"`
+	Supersedes []string `json:"supersedes"`
 }
 
 // Stats résume ce qu'un Apply a réellement changé.
@@ -66,14 +77,23 @@ type Stats struct {
 	NewEntities     int
 	UpdatedEntities int
 	NewRelations    int
+	NewNotes        int
+	SupersededNotes int
 }
 
 func (s Stats) Empty() bool {
-	return s.NewEntities == 0 && s.UpdatedEntities == 0 && s.NewRelations == 0
+	return s.NewEntities == 0 && s.UpdatedEntities == 0 && s.NewRelations == 0 && s.NewNotes == 0
 }
 
 func (s Stats) String() string {
-	return fmt.Sprintf("+%d concept(s), %d mis à jour, +%d relation(s)", s.NewEntities, s.UpdatedEntities, s.NewRelations)
+	out := fmt.Sprintf("+%d concept(s), %d mis à jour, +%d relation(s)", s.NewEntities, s.UpdatedEntities, s.NewRelations)
+	if s.NewNotes > 0 {
+		out += fmt.Sprintf(", +%d note(s)", s.NewNotes)
+		if s.SupersededNotes > 0 {
+			out += fmt.Sprintf(" (%d remplacée(s))", s.SupersededNotes)
+		}
+	}
+	return out
 }
 
 // Store est la base de graphe. Sûr pour un usage concurrent.
@@ -87,6 +107,9 @@ type Store struct {
 	// cosinus (0 = DefaultRelationSimilarity).
 	Embedder           Embedder
 	RelationSimilarity float64
+
+	// Tagger : NER/POS locaux pour le rappel automatique (voir Recall).
+	Tagger Tagger
 }
 
 // Open ouvre (ou crée) la base à path.
@@ -106,6 +129,21 @@ func Open(path string) (*Store, error) {
 }
 
 func (s *Store) Close() error { return s.g.Close() }
+
+// ReleaseEmbedder libère la mémoire des modèles locaux (embeddings, NER/POS)
+// si l'Embedder/le Tagger configuré sait le faire (io.Closer) ; il se recharge à la demande. Sans
+// effet (nil) s'il n'y en a pas.
+func (s *Store) ReleaseEmbedder() error {
+	var first error
+	for _, v := range []any{s.Embedder, s.Tagger} {
+		if c, ok := v.(io.Closer); ok && c != nil {
+			if err := c.Close(); err != nil && first == nil {
+				first = err
+			}
+		}
+	}
+	return first
+}
 
 func fileURI(path string) string {
 	return (&url.URL{Scheme: "file", Path: path}).String()
@@ -353,6 +391,21 @@ func (s *Store) Apply(ctx context.Context, ext Extraction) (Stats, error) {
 		}
 		st.NewRelations++
 	}
+
+	// Notes proposées. Une proposition invalide (concept vide, id de note
+	// inventé, doublon d'une note active...) est ignorée : elle ne doit pas
+	// faire perdre les concepts et liens déjà appliqués.
+	for i, p := range ext.Notes {
+		if i >= maxNotesPerApply {
+			break
+		}
+		note, replaced, err := s.addNoteLocked(ctx, p.Concept, p.Text, p.Supersedes, true)
+		if err != nil || note.ID == "" {
+			continue
+		}
+		st.NewNotes++
+		st.SupersededNotes += len(replaced)
+	}
 	return st, nil
 }
 
@@ -409,6 +462,7 @@ type nodeInfo struct {
 	name   string
 	labels []string
 	desc   string
+	notes  []Note // toutes (actives et remplacées)
 }
 
 func (s *Store) node(ctx context.Context, cache map[int64]nodeInfo, id int64) (nodeInfo, error) {
@@ -426,7 +480,7 @@ func (s *Store) node(ctx context.Context, cache map[int64]nodeInfo, id int64) (n
 		}
 	}
 	sort.Strings(labels)
-	n := nodeInfo{name: gn.Name, labels: labels, desc: firstString(gn.Properties, "description")}
+	n := nodeInfo{name: gn.Name, labels: labels, desc: firstString(gn.Properties, "description"), notes: notesOf(gn.Properties)}
 	cache[id] = n
 	return n, nil
 }
@@ -506,6 +560,10 @@ func (s *Store) Describe(ctx context.Context, query string, depth int, relation 
 		}
 		b.WriteByte('\n')
 		lines++
+		for _, l := range formatActiveNotes(info.notes, prefix+"  ", 5) {
+			b.WriteString(l + "\n")
+			lines++
+		}
 		rows, err := s.edgesOf(ctx, it.id, relation)
 		if err != nil {
 			return "", err

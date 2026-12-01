@@ -19,6 +19,7 @@ import (
 	"bot/internal/convo"
 	"bot/internal/llm"
 	"bot/internal/localembed"
+	"bot/internal/localnlp"
 	"bot/internal/mailbot"
 	"bot/internal/mcp"
 	"bot/internal/ontology"
@@ -81,17 +82,6 @@ func main() {
 	if err := skills.EnsureDefaults(cfg.SkillsDir()); err != nil {
 		log.Printf("création de la skill par défaut (%s): %v", cfg.SkillsDir(), err)
 	}
-	// MEMORY.md : mémoire long terme du modèle (voir agent.WorkspacePrompt
-	// et convo.Conversation.MemoryFile), créée avec un en-tête minimal si
-	// absente — jamais réécrite si déjà présente, pour ne rien perdre de ce
-	// que le modèle (ou l'utilisateur) y aurait déjà consigné.
-	if err := ensureMemoryFile(cfg.MemoryFile()); err != nil {
-		log.Printf("création de la mémoire (%s): %v", cfg.MemoryFile(), err)
-	}
-	memoryContent, err := readMemorySnippet(cfg.MemoryFile(), maxMemoryPromptBytes)
-	if err != nil {
-		log.Printf("lecture de la mémoire (%s): %v", cfg.MemoryFile(), err)
-	}
 	loadedSkills, err := skills.Load(cfg.SkillsDir())
 	if err != nil {
 		log.Printf("chargement des skills (%s): %v", cfg.SkillsDir(), err)
@@ -106,7 +96,7 @@ func main() {
 	systemPrompt += "\n\n" + agent.ReflectionPrompt
 	systemPrompt += "\n\n" + agent.TypoPrompt
 	systemPrompt += "\n\n" + agent.DatePrompt(time.Now())
-	systemPrompt += "\n\n" + agent.WorkspacePrompt(cfg.WorkspaceDir, cfg.SkillsDir(), cfg.ScratchpadDir(), cfg.MemoryFile(), memoryContent)
+	systemPrompt += "\n\n" + agent.WorkspacePrompt(cfg.WorkspaceDir, cfg.SkillsDir(), cfg.ScratchpadDir())
 
 	client := llm.New(cfg.LLMBaseURL, cfg.LLMAPIKey, cfg.LLMModel)
 	client.HTTPClient.Timeout = cfg.LLMTimeout
@@ -136,10 +126,24 @@ func main() {
 			ontoStore = st
 			defer st.Close()
 			if cfg.OntologyEmbeddingModel != "" {
-				emb := &localembed.Local{Dir: filepath.Join(cfg.WorkspaceDir, "embeddings"), Model: cfg.OntologyEmbeddingModel}
+				emb := &localembed.Local{Dir: filepath.Join(cfg.WorkspaceDir, "embeddings"), Model: cfg.OntologyEmbeddingModel, IdleTimeout: 5 * time.Minute}
 				defer emb.Close()
 				st.Embedder = emb
 				st.RelationSimilarity = cfg.OntologyRelationSimilarity
+			}
+			// NER/POS sur CPU pour le rappel automatique de la mémoire (REPL et
+			// mode mail) : téléchargés (~250 Mo, une fois) et chargés en tâche
+			// de fond dès le démarrage, pour que le premier message n'attende
+			// pas ; déchargés après 5 min d'inactivité, rechargés à la demande.
+			if cfg.OntologyNERModel != "" || cfg.OntologyPOSModel != "" {
+				tg := &localnlp.Tagger{Dir: filepath.Join(cfg.WorkspaceDir, "nlp"), NERModel: cfg.OntologyNERModel, POSModel: cfg.OntologyPOSModel, IdleTimeout: 5 * time.Minute}
+				defer tg.Close()
+				st.Tagger = tg
+				go func() {
+					if err := tg.Warmup(context.Background()); err != nil {
+						log.Printf("ontologie: NER/POS indisponibles, heuristiques seules: %v", err)
+					}
+				}()
 			}
 			if cfg.OntologyCleanOnStart {
 				rep, err := st.Clean(context.Background(), ontology.CleanOptions{
@@ -156,10 +160,23 @@ func main() {
 		}
 	}
 
+	if cfg.SandboxUserEnabled && (os.Args[1] == "chat" || os.Args[1] == "mail") {
+		// ACL de traversée (home compris) laissées par un processus précédent
+		// mort sans nettoyage ; celles de cette session sont retirées à la
+		// sortie. Rejouées à la demande par GrantDirectory (voir sandbox.ReleaseTraversal).
+		if err := sandbox.ReleaseTraversal(); err != nil {
+			log.Printf("sandbox: nettoyage des ACL de traversée résiduelles: %v", err)
+		}
+		defer func() {
+			if err := sandbox.ReleaseTraversal(); err != nil {
+				log.Printf("sandbox: retrait des ACL de traversée: %v", err)
+			}
+		}()
+	}
+
 	switch os.Args[1] {
 	case "chat":
 		conv := convo.New(systemPrompt, cfg.ContextMaxTokens, cfg.ContextCompactAt, cfg.ContextKeepLastMsg)
-		conv.MemoryFile = cfg.MemoryFile()
 		conv.MaskAt, conv.KeepToolResults = cfg.ContextMaskAt, cfg.ContextKeepToolRes
 
 		var tts *voice.Speaker
@@ -251,7 +268,7 @@ func main() {
 			ContextKeepLast:    cfg.ContextKeepLastMsg,
 			ContextMaskAt:      cfg.ContextMaskAt,
 			ContextKeepToolRes: cfg.ContextKeepToolRes,
-			MemoryFile:         cfg.MemoryFile(),
+			Ontology:           ontoStore,
 
 			AllowFrom:    cfg.MailAllowFrom,
 			MaxBodyChars: cfg.MailMaxBodyChars,
@@ -295,11 +312,17 @@ func main() {
 				// non fiable (voir l'avertissement MAIL_TOOLS_ENABLED
 				// ci-dessus).
 				&tools.ListDirTool{},
+				// search_files : mêmes permissions que read_file (voir son commentaire).
+				&tools.SearchFilesTool{Perms: perms},
 				// math : calcul pur, aucun effet de bord ni accès externe.
 				&tools.MathTool{},
 			}
 			if ontoStore != nil {
-				toolList = append(toolList, &tools.QueryOntologyTool{Store: ontoStore})
+				// add_note aussi en mode mail, à la demande de l'opérateur : le
+				// contenu d'un mail étant non fiable, un expéditeur autorisé
+				// peut pousser le modèle à consigner une note persistante
+				// (voir le README, section Ontologie).
+				toolList = append(toolList, &tools.QueryOntologyTool{Store: ontoStore}, &tools.AddNoteTool{Store: ontoStore})
 			}
 
 			// run_shell en mode mail : jamais de repli silencieux vers une
@@ -361,6 +384,7 @@ func main() {
 			// l'opérateur : mêmes contrôles de permissions/sandbox qu'en mode chat.
 			toolList = append(toolList,
 				&tools.CreateFileTool{Perms: perms, Sandboxed: sandboxReady},
+				&tools.EditJSONTool{Perms: perms, Sandboxed: sandboxReady},
 				&tools.EditFileTool{Perms: perms, Sandboxed: sandboxReady},
 			)
 			// run_claude tourne toujours sous l'identité réelle (voir
@@ -430,43 +454,4 @@ func runVoiceCommand(args []string) int {
 		return 1
 	}
 	return 0
-}
-
-// ensureMemoryFile crée path (MEMORY.md du workspace) avec un en-tête
-// minimal s'il est absent. N'écrase jamais un fichier déjà présent (y
-// compris modifié ou vidé par le modèle ou l'utilisateur) : seule son
-// absence déclenche la création, même principe que skills.EnsureDefaults.
-func ensureMemoryFile(path string) error {
-	if _, err := os.Stat(path); err == nil {
-		return nil
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	const header = "# Mémoire\n\nFaits, préférences et contraintes à retenir d'une conversation à l'autre.\n"
-	return os.WriteFile(path, []byte(header), 0o644)
-}
-
-// maxMemoryPromptBytes borne la taille du contenu de MEMORY.md injecté
-// directement dans le prompt système (voir agent.WorkspacePrompt) : un
-// fichier alimenté au fil de nombreuses compactions/sessions pourrait sinon
-// finir par peser significativement sur le contexte à chaque tour.
-const maxMemoryPromptBytes = 8000
-
-// readMemorySnippet lit le contenu de path (MEMORY.md), tronqué à maxBytes
-// si besoin (avec une note invitant à le relire directement pour la suite).
-// Un fichier absent n'est pas une erreur : "" (mémoire vide), pas un échec —
-// ensureMemoryFile est censé l'avoir déjà créé de toute façon.
-func readMemorySnippet(path string, maxBytes int) (string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", nil
-		}
-		return "", err
-	}
-	content := string(data)
-	if len(content) > maxBytes {
-		content = content[:maxBytes] + "\n[... mémoire tronquée ici, lis le fichier directement (read_file) pour la suite ...]"
-	}
-	return strings.TrimSpace(content), nil
 }

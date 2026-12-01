@@ -1,10 +1,11 @@
 package tools
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
+	"io"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -131,37 +132,62 @@ func TestHeaderContentLength(t *testing.T) {
 	}
 }
 
-// chromePageTarget doit choisir l'entrée de type "page" parmi plusieurs
-// (service workers, popups internes...) — jamais la première entrée listée
-// sans en vérifier le type.
-func TestChromePageTargetPicksPageType(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode([]cdpTarget{
-			{ID: "sw1", Type: "service_worker", WebSocketDebuggerURL: "ws://x/sw1"},
-			{ID: "page1", Type: "page", WebSocketDebuggerURL: "ws://x/page1"},
-			{ID: "popup1", Type: "browser_ui", WebSocketDebuggerURL: "ws://x/popup1"},
-		})
-	}))
-	defer server.Close()
-
-	id, wsURL, err := chromePageTarget(context.Background(), server.Client(), server.URL)
-	if err != nil {
-		t.Fatalf("chromePageTarget: %v", err)
+// pickPageTarget doit choisir l'entrée de type "page" parmi plusieurs
+// (service workers, popups internes...) — jamais la première entrée listée.
+func TestPickPageTarget(t *testing.T) {
+	id, err := pickPageTarget([]cdpTarget{{ID: "sw1", Type: "service_worker"}, {ID: "page1", Type: "page"}})
+	if err != nil || id != "page1" {
+		t.Fatalf("id=%q err=%v, attendu page1", id, err)
 	}
-	if id != "page1" || wsURL != "ws://x/page1" {
-		t.Fatalf("id=%q wsURL=%q, attendu id=page1 wsURL=ws://x/page1", id, wsURL)
+	if _, err := pickPageTarget([]cdpTarget{{ID: "sw1", Type: "service_worker"}}); err == nil {
+		t.Fatal("attendu une erreur sans cible de type page")
 	}
 }
 
-func TestChromePageTargetErrorsWhenNoPageType(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode([]cdpTarget{
-			{ID: "sw1", Type: "service_worker", WebSocketDebuggerURL: "ws://x/sw1"},
-		})
-	}))
-	defer server.Close()
+// La session de la page ajoute son sessionId à chaque commande ; pas la session navigateur.
+func TestCDPSessionAddsSessionID(t *testing.T) {
+	var sent [][]byte
+	tr := &recordTransport{sent: &sent}
+	s := newCDPSession(tr)
+	s.sessionID = "S1"
+	_, _ = s.send("Page.enable", map[string]any{})
+	b := newCDPSession(tr)
+	_, _ = b.send("Target.getTargets", map[string]any{})
+	if !strings.Contains(string(sent[0]), `"sessionId":"S1"`) || strings.Contains(string(sent[1]), "sessionId") {
+		t.Fatalf("messages = %s / %s", sent[0], sent[1])
+	}
+}
 
-	if _, _, err := chromePageTarget(context.Background(), server.Client(), server.URL); err == nil {
-		t.Fatal("attendu une erreur quand aucune cible de type \"page\" n'existe")
+type recordTransport struct{ sent *[][]byte }
+
+func (r *recordTransport) WriteText(p []byte) error     { *r.sent = append(*r.sent, p); return nil }
+func (r *recordTransport) ReadMessage() ([]byte, error) { return nil, io.EOF }
+
+// Le transport par tube : messages terminés par NUL, y compris plus grands que le tampon.
+func TestPipeTransportRoundTrip(t *testing.T) {
+	cr, cw, _ := os.Pipe() // client -> "Chrome"
+	rr, rw, _ := os.Pipe() // "Chrome" -> client
+	p := &pipeTransport{w: cw, r: rr, br: bufio.NewReaderSize(rr, 16)}
+	defer p.Close()
+
+	if err := p.WriteText([]byte(`{"id":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 9)
+	if _, err := io.ReadFull(cr, got); err != nil || string(got) != "{\"id\":1}\x00" {
+		t.Fatalf("écrit = %q err=%v", got, err)
+	}
+
+	big := strings.Repeat("x", 1000)
+	go func() {
+		rw.Write([]byte(`{"a":"` + big + `"}` + "\x00" + `{"b":2}` + "\x00"))
+	}()
+	m1, err := p.ReadMessage()
+	if err != nil || string(m1) != `{"a":"`+big+`"}` {
+		t.Fatalf("m1 len=%d err=%v", len(m1), err)
+	}
+	m2, err := p.ReadMessage()
+	if err != nil || string(m2) != `{"b":2}` {
+		t.Fatalf("m2 = %q err=%v", m2, err)
 	}
 }

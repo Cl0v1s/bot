@@ -419,3 +419,19 @@ func TestAppendToolUsagePromptIncludesVerification(t *testing.T) {
 		t.Error("VerificationPrompt absent du system prompt")
 	}
 }
+
+func TestDatePromptFrench(t *testing.T) {
+	got := DatePrompt(time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC))
+	want := "Date actuelle : lundi 30 novembre 2026 (2026-11-30)."
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestAppendToolUsagePromptIncludesCompletionCheck(t *testing.T) {
+	conv := convo.New("base", 0, 0, 0)
+	AppendToolUsagePrompt(conv)
+	if !strings.Contains(conv.SystemPrompt, "vérification finale") {
+		t.Error("CompletionCheckPrompt absent du system prompt")
+	}
+}

@@ -17,6 +17,18 @@ const judgeSystemPrompt = `Tu arbitres des doublons dans un graphe de connaissan
 
 Réponds UNIQUEMENT par un objet JSON, sans texte autour : {"decisions":[{"n":1,"same":true,"keep":"A"}]}`
 
+// judgeSchema contraint la sortie de l'arbitrage (response_format).
+var judgeSchema = json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "decisions": {"type": "array", "items": {"type": "object",
+      "properties": {"n": {"type": "integer"}, "same": {"type": "boolean"}, "keep": {"type": "string", "enum": ["A", "B"]}},
+      "required": ["n", "same", "keep"], "additionalProperties": false}}
+  },
+  "required": ["decisions"],
+  "additionalProperties": false
+}`)
+
 type judgeDecision struct {
 	N    int    `json:"n"`
 	Same bool   `json:"same"`
@@ -50,10 +62,10 @@ func (d *Distiller) JudgeCandidates(ctx context.Context, cands []Candidate) ([]M
 	// En streaming : le serveur ne remarque l'annulation (nouveau message de
 	// l'utilisateur) qu'à l'écriture du token suivant ; une requête non
 	// streamée continue de générer et retarde la requête de l'utilisateur.
-	msg, _, err := client.ChatCompletionStream(ctx, []llm.Message{
+	msg, _, err := client.ChatJSONStream(ctx, []llm.Message{
 		{Role: "system", Content: judgeSystemPrompt},
 		{Role: "user", Content: b.String() + "\nProduis l'objet JSON."},
-	}, nil, llm.StreamCallbacks{})
+	}, "judgment", judgeSchema)
 	if err != nil {
 		return nil, fmt.Errorf("arbitrage: %w", err)
 	}

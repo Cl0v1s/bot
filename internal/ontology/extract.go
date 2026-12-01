@@ -15,6 +15,11 @@ const (
 	maxTranscriptChars = 24000
 	maxMessageChars    = 2000
 	knownNamesInPrompt = 80
+	// Notes actives montrées au modèle d'extraction (pour qu'il les remplace
+	// ou les évite en doublon) : concepts les plus récemment touchés d'abord.
+	digestConcepts = 30
+	digestNotes    = 6
+	digestChars    = 6000
 	// maxExtractionTokens : plafond de génération d'une extraction (raisonnement
 	// compris sur les serveurs qui le comptent).
 	maxExtractionTokens = 8192
@@ -26,6 +31,8 @@ Concepts à retenir : personnes et rôles, organisations, projets, outils/logici
 
 Liens : triplets source -> relation -> cible entre deux concepts, relation en verbe/groupe verbal court (ex: "appartient à", "utilise", "est une sous-catégorie de", "travaille sur", "dépend de", "héberge", "préfère"). Utilise "est une sous-catégorie de" pour les hiérarchies (React -> Framework Frontend).
 
+Notes : informations DURABLES sur un concept que sa description et ses liens ne disent pas — préférence de l'utilisateur, contrainte à respecter systématiquement, correction qu'il fait au comportement de l'assistant, règle de travail, précision qui servira dans une conversation future sans rapport avec celle-ci. Chaque note est rattachée à un concept (nom EXACT d'un concept de "entities" ou déjà connu), en UNE phrase autonome, compréhensible sans le contexte de la conversation. Elles viennent de ce que l'UTILISATEUR dit ou demande, jamais de ce que l'assistant affirme. Jamais : le contenu ou le déroulé de la tâche en cours, un résultat ponctuel, ce qui est déjà dit par une description ou un lien, ni le doublon d'une note déjà existante. Quand une note existante (liste fournie, avec son id « nX ») est contredite ou mise à jour par l'extrait, propose la nouvelle note avec l'id de l'ancienne dans "supersedes" ; sinon "supersedes" est vide. Le cas normal est AUCUNE note.
+
 Règles :
 - Ne retiens que ce qui est dit ou clairement établi dans l'extrait, jamais d'invention. Ignore le bavardage, les détails éphémères (une commande ponctuelle, une erreur passagère) et les chemins de fichiers temporaires.
 - Réutilise EXACTEMENT le nom d'un concept déjà connu (liste fournie) quand c'est le même, plutôt que d'en créer une variante.
@@ -33,7 +40,25 @@ Règles :
 - Si rien ne mérite d'être retenu, renvoie des listes vides.
 
 Réponds UNIQUEMENT par un objet JSON, sans texte autour ni bloc de code, de la forme :
-{"entities":[{"name":"...","type":"...","description":"..."}],"relations":[{"source":"...","relation":"...","target":"..."}]}`
+{"entities":[{"name":"...","type":"...","description":"..."}],"relations":[{"source":"...","relation":"...","target":"..."}],"notes":[{"concept":"...","text":"...","supersedes":["n1"]}]}`
+
+// extractionSchema contraint la sortie de l'extraction (response_format).
+var extractionSchema = json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "entities": {"type": "array", "items": {"type": "object",
+      "properties": {"name": {"type": "string"}, "type": {"type": "string"}, "description": {"type": "string"}},
+      "required": ["name", "type", "description"], "additionalProperties": false}},
+    "relations": {"type": "array", "items": {"type": "object",
+      "properties": {"source": {"type": "string"}, "relation": {"type": "string"}, "target": {"type": "string"}},
+      "required": ["source", "relation", "target"], "additionalProperties": false}},
+    "notes": {"type": "array", "items": {"type": "object",
+      "properties": {"concept": {"type": "string"}, "text": {"type": "string"}, "supersedes": {"type": "array", "items": {"type": "string"}}},
+      "required": ["concept", "text", "supersedes"], "additionalProperties": false}}
+  },
+  "required": ["entities", "relations", "notes"],
+  "additionalProperties": false
+}`)
 
 // transcript sérialise les messages utilisateur/assistant (texte
 // uniquement : ni system prompt, ni appels d'outils et leurs résultats,
@@ -42,6 +67,12 @@ func transcript(messages []llm.Message) string {
 	var parts []string
 	for _, m := range messages {
 		text := strings.TrimSpace(m.Content)
+		if m.Role == "user" {
+			// Le bloc « mémoire » ajouté par Annotate n'est pas un propos de
+			// l'utilisateur : le réextraire ferait se nourrir le graphe de
+			// lui-même.
+			text = StripRecall(text)
+		}
 		if text == "" {
 			continue
 		}
@@ -114,6 +145,9 @@ func (d *Distiller) Run(ctx context.Context, messages []llm.Message) (Stats, err
 	if names, err := d.Store.KnownNames(ctx, knownNamesInPrompt); err == nil && len(names) > 0 {
 		known = "Concepts déjà connus : " + strings.Join(names, " ; ") + "\n\n"
 	}
+	if digest, err := d.Store.activeNotesDigest(ctx); err == nil && digest != "" {
+		known += "Notes actives déjà enregistrées (concept, puis id et texte) :\n" + digest + "\n\n"
+	}
 	req := []llm.Message{
 		{Role: "system", Content: extractionSystemPrompt},
 		{Role: "user", Content: known + "Extrait de conversation :\n\n" + text + "\n\n--- fin de l'extrait ---\n\nProduis l'objet JSON."},
@@ -129,7 +163,7 @@ func (d *Distiller) Run(ctx context.Context, messages []llm.Message) (Stats, err
 	// En streaming : le serveur ne remarque l'annulation (nouveau message de
 	// l'utilisateur) qu'à l'écriture du token suivant ; une requête non
 	// streamée continue de générer et retarde la requête de l'utilisateur.
-	msg, _, err := client.ChatCompletionStream(ctx, req, nil, llm.StreamCallbacks{})
+	msg, _, err := client.ChatJSONStream(ctx, req, "extraction", extractionSchema)
 	if err != nil {
 		return Stats{}, fmt.Errorf("extraction: %w", err)
 	}

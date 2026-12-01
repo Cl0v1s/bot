@@ -33,6 +33,24 @@ type parsedMail struct {
 // soit le nombre d'essais) — l'appelant le marque lu au lieu de le retenter.
 var errRejectedMail = errors.New("mail rejeté")
 
+// maxPartBytes borne ce qu'on lit d'une partie de mail (avant et après
+// décodage base64/quoted-printable). Les mails entiers sont déjà plafonnés à
+// imapclient.MaxMessageBytes ; ceci protège en profondeur (parseRaw est
+// appelable avec n'importe quelle source).
+const maxPartBytes = 12 << 20
+
+// readCapped lit tout r, ou échoue avec errRejectedMail au-delà de maxPartBytes.
+func readCapped(r io.Reader) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, maxPartBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxPartBytes {
+		return nil, fmt.Errorf("%w: partie de mail trop volumineuse (> %d octets)", errRejectedMail, maxPartBytes)
+	}
+	return raw, nil
+}
+
 // automated indique un mail envoyé par une machine (réponse automatique,
 // liste de diffusion, notification...) : on n'y répond jamais, sans quoi deux
 // robots se répondraient indéfiniment (garde anti-boucle, RFC 3834).
@@ -67,6 +85,9 @@ const (
 )
 
 func parseRaw(raw []byte) (*parsedMail, error) {
+	if len(raw) > maxPartBytes {
+		return nil, fmt.Errorf("%w: mail trop volumineux (%d octets)", errRejectedMail, len(raw))
+	}
 	m, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
@@ -153,7 +174,10 @@ func extractBody(header mail.Header, body io.Reader) (string, error) {
 func walkParts(contentType, transferEncoding string, r io.Reader) (plain, html string, err error) {
 	mediaType, params, perr := mime.ParseMediaType(contentType)
 	if perr != nil {
-		raw, _ := io.ReadAll(r)
+		raw, err := readCapped(r)
+		if err != nil {
+			return "", "", err
+		}
 		return decodeTransfer(transferEncoding, raw), "", nil
 	}
 
@@ -182,7 +206,7 @@ func walkParts(contentType, transferEncoding string, r io.Reader) (plain, html s
 	}
 
 	// Pièce jointe : content-disposition attachment -> ignorée.
-	raw, err := io.ReadAll(r)
+	raw, err := readCapped(r)
 	if err != nil {
 		return "", "", err
 	}
@@ -201,7 +225,7 @@ func walkParts(contentType, transferEncoding string, r io.Reader) (plain, html s
 func decodeTransfer(encoding string, raw []byte) string {
 	switch strings.ToLower(strings.TrimSpace(encoding)) {
 	case "quoted-printable":
-		out, err := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(raw)))
+		out, err := io.ReadAll(io.LimitReader(quotedprintable.NewReader(bytes.NewReader(raw)), maxPartBytes))
 		if err != nil {
 			return string(raw)
 		}

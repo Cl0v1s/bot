@@ -75,6 +75,7 @@ func (t *ReadFileTool) Call(ctx context.Context, argsJSON string) (string, error
 	if args.Path == "" {
 		return "", fmt.Errorf(`paramètre "path" requis`)
 	}
+	args.Path = cleanModelPath(args.Path)
 	if err := requireAbsolutePath("path", args.Path); err != nil {
 		return "", err
 	}
@@ -113,7 +114,7 @@ func (t *ReadFileTool) Call(ctx context.Context, argsJSON string) (string, error
 			// mémorisé/deviné (ex: renommé depuis) plutôt qu'un vrai chemin
 			// inconnu — list_dir (jamais soumis à permission) permet de
 			// vérifier le nom exact sans autre appel avant de réessayer.
-			return "", fmt.Errorf("%q n'existe pas. Vérifie le nom exact avec list_dir sur %q avant de réessayer : le nom que tu utilises n'est peut-être plus le bon (fichier renommé, par exemple)", args.Path, filepath.Dir(args.Path))
+			return "", fmt.Errorf("%q n'existe pas. Vérifie le nom exact avec list_dir sur %q, ou cherche-le avec search_files (motif = nom de base, sur un répertoire parent autorisé) avant de réessayer : le nom que tu utilises n'est peut-être plus le bon (fichier renommé, par exemple)", args.Path, filepath.Dir(args.Path))
 		}
 		return "", fmt.Errorf("lecture de %q: %w", args.Path, err)
 	}

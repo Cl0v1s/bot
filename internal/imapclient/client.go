@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"regexp"
 	"strconv"
@@ -146,8 +147,39 @@ func (c *Client) SearchUnseen() ([]int, error) {
 
 var literalRe = regexp.MustCompile(`\{(\d+)\}\s*$`)
 
+// MaxMessageBytes : taille maximale d'un message récupéré par FetchRFC822
+// (défaut 10 Mio). Un message plus gros n'est jamais chargé en mémoire.
+const MaxMessageBytes = 10 << 20
+
+// ErrMessageTooLarge : le message dépasse MaxMessageBytes. Erreur définitive
+// (le message ne rétrécira pas) : l'appelant ne doit pas le retenter.
+var ErrMessageTooLarge = errors.New("message trop volumineux")
+
+var sizeRe = regexp.MustCompile(`RFC822\.SIZE (\d+)`)
+
+// messageSize interroge la taille annoncée du message seq, sans le charger.
+// (0, false) si le serveur ne la donne pas : FetchRFC822 vérifie de toute
+// façon la taille du littéral.
+func (c *Client) messageSize(seq int) (int, bool) {
+	untagged, status, err := c.runCommand(fmt.Sprintf("FETCH %d (RFC822.SIZE)", seq))
+	if err != nil || !strings.HasPrefix(status, "OK") {
+		return 0, false
+	}
+	for _, line := range untagged {
+		if m := sizeRe.FindStringSubmatch(line); m != nil {
+			if n, err := strconv.Atoi(m[1]); err == nil {
+				return n, true
+			}
+		}
+	}
+	return 0, false
+}
+
 // FetchRFC822 récupère le contenu brut (headers + corps) du message numéro seq.
 func (c *Client) FetchRFC822(seq int) ([]byte, error) {
+	if n, ok := c.messageSize(seq); ok && n > MaxMessageBytes {
+		return nil, fmt.Errorf("%w (%d octets > %d)", ErrMessageTooLarge, n, MaxMessageBytes)
+	}
 	tag := c.nextTag()
 	c.conn.SetDeadline(time.Now().Add(c.timeout))
 
@@ -168,13 +200,25 @@ func (c *Client) FetchRFC822(seq int) ([]byte, error) {
 		return nil, fmt.Errorf("réponse FETCH inattendue (pas de littéral): %q", header)
 	}
 	size, err := strconv.Atoi(m[1])
-	if err != nil {
-		return nil, fmt.Errorf("taille de littéral invalide: %w", err)
+	if err != nil || size < 0 {
+		return nil, fmt.Errorf("taille de littéral invalide: %q", m[1])
 	}
 
-	buf := make([]byte, size)
-	if _, err := readFull(c.r, buf); err != nil {
-		return nil, fmt.Errorf("lecture corps message: %w", err)
+	// Jamais d'allocation selon la taille annoncée par le serveur sans
+	// plafond. Un littéral trop gros est lu et jeté par morceaux (le flux
+	// doit rester synchronisé pour la suite), sans rien garder en mémoire.
+	var buf []byte
+	tooLarge := size > MaxMessageBytes
+	if tooLarge {
+		c.conn.SetDeadline(time.Now().Add(5 * c.timeout))
+		if _, err := io.CopyN(io.Discard, c.r, int64(size)); err != nil {
+			return nil, fmt.Errorf("lecture corps message: %w", err)
+		}
+	} else {
+		buf = make([]byte, size)
+		if _, err := readFull(c.r, buf); err != nil {
+			return nil, fmt.Errorf("lecture corps message: %w", err)
+		}
 	}
 
 	// Consommer le reste de la réponse jusqu'à la ligne étiquetée.
@@ -193,6 +237,9 @@ func (c *Client) FetchRFC822(seq int) ([]byte, error) {
 		}
 	}
 
+	if tooLarge {
+		return nil, fmt.Errorf("%w (%d octets > %d)", ErrMessageTooLarge, size, MaxMessageBytes)
+	}
 	return buf, nil
 }
 

@@ -31,12 +31,17 @@ const (
 type Local struct {
 	Dir   string
 	Model string // dépôt Hugging Face, ex: Xenova/paraphrase-multilingual-MiniLM-L12-v2
+	// IdleTimeout : après ce délai sans Embed, le modèle est déchargé de la
+	// mémoire (il se recharge de lui-même au prochain texte nouveau). 0 =
+	// jamais de déchargement automatique (seul Close/Unload libère).
+	IdleTimeout time.Duration
 
 	mu         sync.Mutex
 	session    *hugot.Session
 	pipeline   *pipelines.FeatureExtractionPipeline
 	cache      map[string][]float32
 	cacheReady bool
+	idleTimer  *time.Timer
 }
 
 func (l *Local) path(name string) string { return filepath.Join(l.Dir, name) }
@@ -83,16 +88,46 @@ func (l *Local) load(ctx context.Context) error {
 	return nil
 }
 
-// Close libère le modèle chargé.
+// Close libère le modèle chargé (l'embedder reste utilisable : le modèle se
+// recharge au prochain texte nouveau).
 func (l *Local) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.unloadLocked()
+}
+
+func (l *Local) unloadLocked() error {
+	if l.idleTimer != nil {
+		l.idleTimer.Stop()
+		l.idleTimer = nil
+	}
 	if l.session == nil {
 		return nil
 	}
 	err := l.session.Destroy()
 	l.session, l.pipeline = nil, nil
 	return err
+}
+
+// armIdleTimerLocked (re)programme le déchargement automatique après
+// IdleTimeout d'inactivité. À appeler avec l.mu tenu, quand le modèle est chargé.
+func (l *Local) armIdleTimerLocked() {
+	if l.IdleTimeout <= 0 || l.session == nil {
+		return
+	}
+	if l.idleTimer != nil {
+		l.idleTimer.Stop()
+	}
+	var t *time.Timer
+	t = time.AfterFunc(l.IdleTimeout, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.idleTimer != t { // reprogrammé ou déjà déchargé entre-temps
+			return
+		}
+		_ = l.unloadLocked()
+	})
+	l.idleTimer = t
 }
 
 func (l *Local) key(text string) string { return l.Model + "\t" + text }
@@ -132,7 +167,7 @@ func (l *Local) Embed(ctx context.Context, inputs []string) ([][]float32, error)
 		const batch = 32
 		for i := 0; i < len(missing); i += batch {
 			chunk := missing[i:min(i+batch, len(missing))]
-			res, err := runQuietly(func() (*pipelines.FeatureExtractionOutput, error) {
+			res, err := RunQuietly(func() (*pipelines.FeatureExtractionOutput, error) {
 				return l.pipeline.RunPipeline(ctx, chunk)
 			})
 			if err != nil {
@@ -145,6 +180,7 @@ func (l *Local) Embed(ctx context.Context, inputs []string) ([][]float32, error)
 				l.cache[l.key(t)] = res.Embeddings[j]
 			}
 		}
+		l.armIdleTimerLocked()
 		if b, err := json.Marshal(l.cache); err == nil {
 			_ = os.MkdirAll(l.Dir, 0o755)
 			_ = os.WriteFile(l.path("vectors.json"), b, 0o644)
@@ -157,12 +193,12 @@ func (l *Local) Embed(ctx context.Context, inputs []string) ([][]float32, error)
 	return out, nil
 }
 
-// runQuietly exécute fn en filtrant, sur la sortie standard, la ligne
+// RunQuietly exécute fn en filtrant, sur la sortie standard, la ligne
 // « GoMLX: dynamic axes failed ... » : hugot l'écrit directement avec
 // fmt.Printf (sans option pour la couper) la première fois qu'il compile le
 // modèle, alors qu'il s'agit d'un simple repli interne qui réussit ensuite.
 // Les autres lignes écrites pendant ce temps sont réémises telles quelles.
-func runQuietly[T any](fn func() (T, error)) (T, error) {
+func RunQuietly[T any](fn func() (T, error)) (T, error) {
 	real := os.Stdout
 	r, w, err := os.Pipe()
 	if err != nil {

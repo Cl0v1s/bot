@@ -51,3 +51,57 @@ func TestDistillerRun(t *testing.T) {
 		t.Errorf("noms connus absents du prompt: %s", sawPrompt)
 	}
 }
+
+// L'extraction en arrière-plan propose aussi des notes ; elles voient les
+// notes déjà actives (pour les remplacer) et les propositions invalides ou en
+// doublon sont ignorées sans perdre le reste.
+func TestDistillerProposesNotes(t *testing.T) {
+	var sawPrompt string
+	var reply string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		sawPrompt = string(body)
+		content, _ := json.Marshal(reply)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"choices":[{"delta":{"content":` + string(content) + `},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	s := openTest(t)
+	d := &Distiller{Store: s, Client: llm.New(srv.URL, "k", "m")}
+	ctx := context.Background()
+	msgs := []llm.Message{{Role: "user", Content: "Synapse se déploie le lundi"}}
+
+	reply = `{"entities":[{"name":"Synapse","type":"Projet","description":"d"}],"relations":[],"notes":[{"concept":"Synapse","text":"déploiement le lundi","supersedes":[]}]}`
+	st, err := d.Run(ctx, msgs)
+	if err != nil || st.NewNotes != 1 || st.Empty() || !strings.Contains(st.String(), "+1 note(s)") {
+		t.Fatalf("st=%+v err=%v", st, err)
+	}
+
+	// 2e passage : la note existante est montrée au modèle, qui la remplace ;
+	// un id inventé et une note vide sont ignorés, un doublon aussi.
+	reply = `{"entities":[],"relations":[],"notes":[
+		{"concept":"Synapse","text":"déploiement le jeudi","supersedes":["n1","n42"]},
+		{"concept":"Synapse","text":"déploiement le jeudi","supersedes":[]},
+		{"concept":"Synapse","text":"  ","supersedes":[]}]}`
+	st, err = d.Run(ctx, msgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sawPrompt, "Notes actives déjà enregistrées") || !strings.Contains(sawPrompt, "n1 : déploiement le lundi") {
+		t.Errorf("notes actives absentes du prompt : %s", sawPrompt)
+	}
+	if st.NewNotes != 1 || st.SupersededNotes != 1 {
+		t.Fatalf("stats = %+v", st)
+	}
+	hist, _ := s.NoteHistory(ctx, "Synapse")
+	if len(hist) != 2 || hist[0].Active() || hist[1].Text != "déploiement le jeudi" {
+		t.Errorf("historique = %+v", hist)
+	}
+
+	// Une réponse sans champ "notes" (ancien format) reste acceptée.
+	reply = `{"entities":[],"relations":[]}`
+	if _, err := d.Run(ctx, msgs); err != nil {
+		t.Errorf("ancien format refusé : %v", err)
+	}
+}

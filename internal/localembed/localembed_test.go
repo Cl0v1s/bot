@@ -62,7 +62,7 @@ func TestRunQuietlyFiltersGoMLXNoiseOnly(t *testing.T) {
 	r, w, _ := os.Pipe()
 	orig := os.Stdout
 	os.Stdout = w
-	_, _ = runQuietly(func() (int, error) {
+	_, _ = RunQuietly(func() (int, error) {
 		os.Stdout.WriteString("GoMLX: dynamic axes failed for model \"x\"; retrying\n")
 		os.Stdout.WriteString("autre ligne\n")
 		return 0, nil

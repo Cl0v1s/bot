@@ -48,9 +48,41 @@ func ensureGroupTraverse(path string) error {
 		)
 	}
 
+	// Une entrée g:<Group> déjà présente n'est pas de notre fait : on la
+	// modifie si nécessaire mais on ne la retirera pas à la sortie.
+	preexisting := hasGroupACLEntry(path)
 	out, err := exec.Command("setfacl", "-m", "g:"+Group+":x", path).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("setfacl (le paquet \"acl\" est-il installé ?): %s: %w", strings.TrimSpace(string(out)), err)
+	}
+	if !preexisting {
+		recordTraversal(path)
+	}
+	warnHomeExposure(path)
+	return nil
+}
+
+// hasGroupACLEntry indique si path porte déjà une entrée ACL nommée pour Group.
+func hasGroupACLEntry(path string) bool {
+	out, err := exec.Command("getfacl", "-p", "--omit-header", path).Output()
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(line, "group:"+Group+":") {
+			return true
+		}
+	}
+	return false
+}
+
+// removeGroupTraverse retire l'entrée ACL nommée de Group sur path (ajoutée
+// par ensureGroupTraverse). Sans autre entrée nommée, l'ACL redevient
+// minimale et les bits de mode d'origine sont restaurés par le noyau.
+func removeGroupTraverse(path string) error {
+	out, err := exec.Command("setfacl", "-x", "g:"+Group, path).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("setfacl -x: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	return nil
 }

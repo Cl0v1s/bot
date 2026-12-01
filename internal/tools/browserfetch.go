@@ -340,7 +340,8 @@ func (t *BrowserFetchTool) Call(ctx context.Context, argsJSON string) (string, e
 		if searchRe != nil {
 			out += "\n[... résultats de recherche tronqués : affine le motif ...]"
 		} else {
-			out += fmt.Sprintf("\n[... contenu tronqué (%d octets au total) : pour la suite, rappelle browser_fetch avec \"offset\": %d ...]", total, start+len(content))
+			next := start + len(content)
+			out += fmt.Sprintf("\n[... contenu tronqué : octets %d à %d affichés sur %d au total, il en reste %d. Pour la suite, rappelle browser_fetch avec \"offset\": %d (PAS %d, qui est la taille totale) ...]", start, next, total, total-next, next, total)
 		}
 	}
 	return out, nil
@@ -523,15 +524,20 @@ func fetchWithFirefox(ctx context.Context, bin, target, proxyAddr string) (strin
 	// pas dépendre d'un arrêt gracieux qui pourrait ne jamais venir. Peut
 	// laisser un processus Firefox orphelin dans de rares cas (ex: ctx déjà
 	// expiré) — limite connue de piloter geckodriver de cette façon.
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(exited)
+	}()
 	defer func() {
 		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		<-exited
 	}()
 
 	base := "http://127.0.0.1:" + strconv.Itoa(port)
 	client := &http.Client{}
 
-	if err := waitForGeckodriver(ctx, client, base); err != nil {
+	if err := waitForGeckodriver(ctx, client, base, exited); err != nil {
 		return "", fmt.Errorf("geckodriver n'a pas démarré à temps: %w", err)
 	}
 
@@ -578,22 +584,50 @@ func freeLocalPort() (int, error) {
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
-// waitForGeckodriver patiente jusqu'à ce que geckodriver réponde sur son
-// endpoint /status (démarrage du processus, pas instantané), ou que ctx
-// expire.
-func waitForGeckodriver(ctx context.Context, client *http.Client, base string) error {
+// waitForGeckodriver patiente jusqu'à ce que NOTRE geckodriver réponde sur
+// /status, ou que ctx expire. exited (peut être nil) est fermé quand le
+// processus lancé se termine : s'il meurt avant d'être prêt (typiquement
+// parce qu'un autre processus local a pris son port entre le choix du port
+// et son démarrage), on échoue au lieu de parler à un imposteur.
+// Le port est sur 127.0.0.1 sans authentification (geckodriver n'a pas de
+// canal privé) : on refuse aussi un geckodriver déjà occupé ("ready": false =
+// une session existe déjà, ouverte par un autre client avant la nôtre).
+func waitForGeckodriver(ctx context.Context, client *http.Client, base string, exited <-chan struct{}) error {
 	for {
+		select {
+		case <-exited:
+			return fmt.Errorf("geckodriver s'est arrêté avant d'être prêt (port déjà pris ?)")
+		default:
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/status", nil)
 		if err == nil {
 			resp, err := client.Do(req)
 			if err == nil {
+				var st struct {
+					Value struct {
+						Ready bool `json:"ready"`
+					} `json:"value"`
+				}
+				decErr := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&st)
 				resp.Body.Close()
-				return nil
+				if decErr == nil {
+					select {
+					case <-exited:
+						return fmt.Errorf("geckodriver s'est arrêté avant d'être prêt (port déjà pris ?)")
+					default:
+					}
+					if !st.Value.Ready {
+						return fmt.Errorf("geckodriver déjà utilisé par un autre client (session préexistante) : abandon")
+					}
+					return nil
+				}
 			}
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-exited:
+			return fmt.Errorf("geckodriver s'est arrêté avant d'être prêt (port déjà pris ?)")
 		case <-time.After(150 * time.Millisecond):
 		}
 	}

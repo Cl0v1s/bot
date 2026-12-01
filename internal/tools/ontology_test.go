@@ -33,3 +33,30 @@ func TestQueryOntologyTool(t *testing.T) {
 		t.Error("Has")
 	}
 }
+
+func TestAddNoteTool(t *testing.T) {
+	s, err := ontology.Open(filepath.Join(t.TempDir(), "o.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	tool := &AddNoteTool{Store: s}
+	if out, err := tool.Call(ctx, `{"concept":"Synapse","note":"déploiement le lundi"}`); err != nil || !strings.Contains(out, "n1") {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+	out, err := tool.Call(ctx, `{"concept":"Synapse","note":"déploiement le jeudi","supersedes":["n1"]}`)
+	if err != nil || !strings.Contains(out, "Remplacée : n1") {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+	desc, _ := (&QueryOntologyTool{Store: s}).Call(ctx, `{"query":"synapse"}`)
+	if !strings.Contains(desc, "note n2 : déploiement le jeudi") || strings.Contains(desc, "lundi") {
+		t.Errorf("describe = %q", desc)
+	}
+	if _, err := tool.Call(ctx, `{"concept":"Synapse","note":"x","supersedes":["n42"]}`); err == nil {
+		t.Error("id inconnu accepté")
+	}
+	if _, err := tool.Call(ctx, `{"concept":"Synapse"}`); err == nil {
+		t.Error("note manquante acceptée")
+	}
+}

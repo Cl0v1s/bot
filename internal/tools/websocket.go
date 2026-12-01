@@ -175,6 +175,9 @@ func (c *wsConn) ReadMessage() ([]byte, error) {
 			continue
 		}
 		message = append(message, payload...)
+		if len(message) > maxCDPMessageBytes {
+			return nil, fmt.Errorf("message WebSocket trop volumineux (> %d octets)", maxCDPMessageBytes)
+		}
 		if fin {
 			return message, nil
 		}
@@ -213,6 +216,9 @@ func (c *wsConn) readFrame() (opcode int, fin bool, payload []byte, err error) {
 		}
 	}
 
+	if length > maxCDPMessageBytes {
+		return 0, false, nil, fmt.Errorf("trame WebSocket trop volumineuse (%d octets)", length)
+	}
 	payload = make([]byte, length)
 	if _, err := io.ReadFull(c.br, payload); err != nil {
 		return 0, false, nil, err

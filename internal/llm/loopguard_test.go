@@ -81,3 +81,24 @@ func TestStreamLoopRecovery(t *testing.T) {
 		t.Fatalf("msg=%+v err=%v notified=%d", msg, err, notified)
 	}
 }
+
+func TestLineLoopTail(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("Début légitime de la réflexion.\n")
+	topics := []string{"hallucinate", "emojis", "links", "categories"}
+	for i := 0; i < 12; i++ {
+		b.WriteString("Actually, I'll just produce the response.\n\nOne last thing: I'll make sure " + topics[i%4] + ".\nYes.\n\nReady.\n\nI'll go.\n\n")
+	}
+	text := b.String()
+	cut, ok := repeatTail(text)
+	if !ok {
+		t.Fatal("boucle floue non détectée")
+	}
+	kept := text[:len(text)-cut]
+	if !strings.HasPrefix(kept, "Début légitime") || strings.Count(kept, "Actually,") > 1 {
+		t.Fatalf("mauvaise coupe: %q", kept)
+	}
+	if _, ok := repeatTail("a\nb\nc\n"); ok {
+		t.Fatal("faux positif")
+	}
+}

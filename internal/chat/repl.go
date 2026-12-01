@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -401,10 +402,12 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		toolList := []tools.Tool{
 			&tools.ReadFileTool{Perms: perms},
 			&tools.CreateFileTool{Perms: perms, Sandboxed: sandboxReady},
+			&tools.EditJSONTool{Perms: perms, Sandboxed: sandboxReady},
 			&tools.EditFileTool{Perms: perms, Sandboxed: sandboxReady},
 			&tools.BrowserFetchTool{Timeout: toolsCfg.BrowserFetchTimeout, Perms: perms, Sandboxed: sandboxReady, WaitForUser: confirmBrowserChallenge},
 			&tools.RequestDirectoryAccessTool{Perms: perms},
 			&tools.ListDirTool{},
+			&tools.SearchFilesTool{Perms: perms},
 			&tools.MathTool{},
 		}
 		if shellAvailable {
@@ -422,7 +425,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			}
 		}
 		if toolsCfg.Ontology != nil {
-			toolList = append(toolList, &tools.QueryOntologyTool{Store: toolsCfg.Ontology})
+			toolList = append(toolList, &tools.QueryOntologyTool{Store: toolsCfg.Ontology}, &tools.AddNoteTool{Store: toolsCfg.Ontology})
 		}
 		mcpTools, mcpStatus, closeMCP := tools.LoadMCPToolsStatus(ctx, toolsCfg.MCPConfigFile, func(m string) {
 			fmt.Fprintln(out, color(ansiYellow, "[avertissement: "+m+"]"))
@@ -507,7 +510,14 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 	// chemin de sortie, y compris l'arrêt immédiat par Ctrl+C (os.Exit saute
 	// les defer, d'où le passage explicite à newInterruptController).
 	defer editor.restore()
-	interrupt := newInterruptController(editor.restore)
+	interrupt := newInterruptController(func() {
+		editor.restore()
+		// os.Exit saute les defer de main : retire ici les ACL de traversée
+		// du sandbox (voir sandbox.ReleaseTraversal).
+		if err := sandbox.ReleaseTraversal(); err != nil {
+			log.Printf("sandbox: retrait des ACL de traversée: %v", err)
+		}
+	})
 
 	// runCommand traite line si c'est une commande spéciale. Retourne
 	// handled=true si line était une commande (à ne donc pas traiter comme
@@ -539,6 +549,13 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			runContextCommand(out, conv)
 			return true, false
 		case "/unload":
+			if toolsCfg.Ontology != nil {
+				// Modèle d'embeddings local (en RAM dans ce processus, distinct
+				// du modèle du serveur d'inférence) : libéré aussi.
+				if err := toolsCfg.Ontology.ReleaseEmbedder(); err != nil {
+					errorLine("[déchargement du modèle d'embeddings: %v]", err)
+				}
+			}
 			if err := client.TryUnloadModel(ctx); err != nil {
 				errorLine("[déchargement modèle: %v]", err)
 			} else {
@@ -589,7 +606,9 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			}()
 			defer endReq()
 
-			conv.AddUser(line)
+			// Concepts clés de la demande retrouvés dans l'ontologie, ajoutés
+			// comme « mémoire » (voir ontology.Store.Annotate).
+			conv.AddUser(toolsCfg.Ontology.Annotate(reqCtx, line))
 
 			// thinking : indicateur affiché dès l'envoi de la requête au
 			// modèle, effacé dès la toute première sortie produite (premier
@@ -765,7 +784,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 
 	var ontologyCancel context.CancelFunc // non nil pendant /ontology
 
-	// dispatchCompact force une compaction (résumé + extraction mémoire, en
+	// dispatchCompact force une compaction (résumé, en
 	// parallèle — voir convo.Conversation.Compact) comme si le seuil venait
 	// d'être atteint, puis le filet de sécurité de dernier recours (voir
 	// EnsureFitsContext), en tâche de fond comme dispatchTurn : un appel LLM,
@@ -889,11 +908,16 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		}()
 	}
 
+	// cmdTurn : le dernier élément traité est une commande /… (pas une
+	// interaction : ne réarme ni compaction ni extraction ontologique).
+	cmdTurn := false
+
 	// dispatchOrHandle traite line comme une commande spéciale si elle en
 	// est une, sinon lance un tour via dispatchTurn. dispatched=true signale
 	// qu'un tour a été lancé (donc que la boucle principale ne doit pas
 	// réafficher le prompt tout de suite : il faut attendre doneCh).
 	dispatchOrHandle := func(line string, spoken bool) (dispatched, exit bool) {
+		cmdTurn = isQueueCommand(line)
 		if isDirectCommand(line) {
 			dispatchDirect(line)
 			return true, false
@@ -1150,14 +1174,20 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 				}
 				continue
 			}
-			if distiller != nil {
-				dirty = true
-				if distillCancel != nil {
-					distillCancel()
+			// Une commande /… (ex. /unload) n'est pas une interaction : elle
+			// ne doit ni réarmer les minuteurs d'inactivité (sinon /unload
+			// relance une compaction, qui recharge le modèle) ni marquer la
+			// conversation comme modifiée pour l'ontologie.
+			if !isQueueCommand(line) {
+				if distiller != nil {
+					dirty = true
+					if distillCancel != nil {
+						distillCancel()
+					}
+					armIdle()
 				}
-				armIdle()
+				armCompact()
 			}
-			armCompact()
 			if ontologyCancel != nil && !isQueueCommand(line) {
 				ontologyCancel()
 			}
@@ -1180,10 +1210,11 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			busy = false
 			ontologyCancel = nil
 			refreshVoiceCtx()
-			armIdle()
 			if idleCompacting {
 				idleCompacting = false // pas de nouvelle compaction sans interaction
-			} else {
+				armIdle()
+			} else if !cmdTurn {
+				armIdle()
 				armCompact()
 			}
 			if cancelled && len(queue) > 0 {
@@ -1271,7 +1302,7 @@ func isQueueCommand(line string) bool {
 		return true
 	}
 	switch line {
-	case "/exit", "/quit", "/new", "/reset", "/stats", "/context", "/compact":
+	case "/exit", "/quit", "/new", "/reset", "/stats", "/context", "/compact", "/unload":
 		return true
 	}
 	return isOntologyCommand(line) || isThinkCommand(line)

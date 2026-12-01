@@ -53,7 +53,7 @@ func describeAccess(tool, argsJSON string) string {
 	}
 	var target string
 	switch tool {
-	case "read_file", "create_file", "edit_file", "list_dir":
+	case "read_file", "create_file", "edit_json", "edit_file", "list_dir", "search_files":
 		target = str("path")
 	case "browser_fetch":
 		target = str("url")

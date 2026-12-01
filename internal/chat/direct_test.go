@@ -47,3 +47,10 @@ func TestFormatDirectContext(t *testing.T) {
 		t.Error("sortie vide non signalée")
 	}
 }
+
+// /unload est une commande : jamais fusionnée avec des messages en file.
+func TestIsQueueCommandUnload(t *testing.T) {
+	if !isQueueCommand("/unload") {
+		t.Fatal("/unload doit être une commande de file")
+	}
+}

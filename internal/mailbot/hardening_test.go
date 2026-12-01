@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func rawMail(headers ...string) []byte {
@@ -84,5 +85,25 @@ func TestMarkProcessedIsBounded(t *testing.T) {
 func TestSignsHeader(t *testing.T) {
 	if !signsHeader([]string{"From", "DATE"}, "date") || signsHeader([]string{"From"}, "date") {
 		t.Fatal("signsHeader incorrect")
+	}
+}
+
+func TestTruncateUTF8(t *testing.T) {
+	s := "aé€😀z" // 1+2+3+4+1 octets
+	for n := 0; n <= len(s)+1; n++ {
+		got := truncateUTF8(s, n)
+		if !utf8.ValidString(got) || len(got) > n || !strings.HasPrefix(s, got) {
+			t.Fatalf("n=%d: %q", n, got)
+		}
+	}
+	if truncateUTF8(s, 4) != "aé" {
+		t.Fatalf("coupure au milieu de € : %q", truncateUTF8(s, 4))
+	}
+}
+
+func TestParseRawRejectsOversized(t *testing.T) {
+	raw := append([]byte("From: a@b.c\r\nMessage-ID: <x@y>\r\n\r\n"), make([]byte, maxPartBytes+1)...)
+	if _, err := parseRaw(raw); !errors.Is(err, errRejectedMail) {
+		t.Fatalf("err = %v", err)
 	}
 }

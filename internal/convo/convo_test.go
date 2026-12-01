@@ -6,33 +6,19 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"bot/internal/llm"
 )
 
-// fakeCompactionServer route la réponse selon le system prompt reçu : celui
-// de memoryMaintenanceSystemPrompt renvoie memoryReply, tout le reste (le
-// résumé de compaction) renvoie summaryReply — pour pouvoir tester les deux
-// appels séparément sans dépendre de leur ordre d'exécution.
-func fakeCompactionServer(t *testing.T, summaryReply, memoryReply string) *httptest.Server {
+// fakeCompactionServer répond summaryReply à toute requête (le résumé de
+// compaction).
+func fakeCompactionServer(t *testing.T, summaryReply string) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Messages []llm.Message `json:"messages"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Fatalf("décodage de la requête: %v", err)
-		}
-		reply := summaryReply
-		if len(req.Messages) > 0 && req.Messages[0].Content == memoryMaintenanceSystemPrompt {
-			reply = memoryReply
-		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"choices": []map[string]any{{"message": map[string]any{"role": "assistant", "content": reply}}},
+			"choices": []map[string]any{{"message": map[string]any{"role": "assistant", "content": summaryReply}}},
 		})
 	}))
 }
@@ -137,182 +123,13 @@ func TestCompactNeverSplitsAToolCallGroup(t *testing.T) {
 	}
 }
 
-// Quand MemoryFile est configuré et que la maintenance mémoire produit un
-// contenu à garder, Compact doit l'écrire dans le fichier — sans toucher au
-// résumé de compaction, produit par un appel séparé.
-func TestCompactPersistsMemoryWhenSomethingWorthKeeping(t *testing.T) {
-	server := fakeCompactionServer(t, "résumé de la conversation", "- préfère les réponses en français")
-	defer server.Close()
-	client := llm.New(server.URL, "", "test-model")
-
-	memoryFile := filepath.Join(t.TempDir(), "MEMORY.md")
-	c := New("", 8192, 0.9, 0)
-	c.MemoryFile = memoryFile
-	c.AddUser("bonjour")
-	c.AddAssistant("salut")
-
-	if _, err := c.Compact(context.Background(), client); err != nil {
-		t.Fatalf("Compact: %v", err)
-	}
-
-	data, err := os.ReadFile(memoryFile)
-	if err != nil {
-		t.Fatalf("lecture de %q: %v", memoryFile, err)
-	}
-	// Remplacement intégral du fichier par la réponse du modèle (voir
-	// persistMemory), pas un ajout dans un gabarit : contenu attendu
-	// exactement égal, pas seulement "contient".
-	if got := strings.TrimSpace(string(data)); got != "- préfère les réponses en français" {
-		t.Fatalf("MEMORY.md = %q, attendu exactement le contenu renvoyé par la maintenance mémoire", got)
-	}
-	if !strings.Contains(c.Messages[0].Content, "résumé de la conversation") {
-		t.Fatalf("résumé de compaction = %q, attendu le résumé (pas la maintenance mémoire)", c.Messages[0].Content)
-	}
-}
-
-// persistMemory doit transmettre le contenu déjà présent dans MEMORY.md au
-// modèle (voir memoryMaintenanceSystemPrompt) — c'est ce qui lui permet de
-// juger quoi garder, fusionner ou retirer, pas seulement d'éviter un
-// doublon exact avec ce qu'il ajouterait.
-func TestCompactPassesExistingMemoryForMaintenance(t *testing.T) {
-	var gotMemoryReqUser string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Messages []llm.Message `json:"messages"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Fatalf("décodage de la requête: %v", err)
-		}
-		reply := "résumé"
-		if len(req.Messages) > 0 && req.Messages[0].Content == memoryMaintenanceSystemPrompt {
-			gotMemoryReqUser = req.Messages[1].Content
-			reply = memoryNothingSentinel
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"choices": []map[string]any{{"message": map[string]any{"role": "assistant", "content": reply}}},
-		})
-	}))
-	defer server.Close()
-	client := llm.New(server.URL, "", "test-model")
-
-	memoryFile := filepath.Join(t.TempDir(), "MEMORY.md")
-	if err := os.WriteFile(memoryFile, []byte("## Préférences\n- préfère les réponses en français\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	c := New("", 8192, 0.9, 0)
-	c.MemoryFile = memoryFile
-	c.AddUser("bonjour")
-	c.AddAssistant("salut")
-
-	if _, err := c.Compact(context.Background(), client); err != nil {
-		t.Fatalf("Compact: %v", err)
-	}
-
-	if !strings.Contains(gotMemoryReqUser, "préfère les réponses en français") {
-		t.Fatalf("requête de maintenance mémoire = %q, attendu qu'elle contienne le contenu déjà enregistré", gotMemoryReqUser)
-	}
-}
-
-// Le cœur du changement demandé : la maintenance mémoire doit pouvoir
-// RETIRER une entrée existante devenue inutile, pas seulement ajouter sans
-// dupliquer — remplace tout le fichier par ce que le modèle renvoie, y
-// compris quand ça laisse de côté une partie de ce qui existait avant.
-func TestCompactMemoryMaintenanceCanPruneExistingContent(t *testing.T) {
-	// Le modèle ne garde qu'UNE des deux entrées existantes : simule une
-	// vraie révision qui retire quelque chose devenu obsolète/inutile.
-	server := fakeCompactionServer(t, "résumé", "- préfère les réponses en français")
-	defer server.Close()
-	client := llm.New(server.URL, "", "test-model")
-
-	memoryFile := filepath.Join(t.TempDir(), "MEMORY.md")
-	if err := os.WriteFile(memoryFile, []byte(
-		"- préfère les réponses en français\n- détail obsolète d'une tâche ponctuelle passée, à retirer\n",
-	), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	c := New("", 8192, 0.9, 0)
-	c.MemoryFile = memoryFile
-	c.AddUser("bonjour")
-	c.AddAssistant("salut")
-
-	if _, err := c.Compact(context.Background(), client); err != nil {
-		t.Fatalf("Compact: %v", err)
-	}
-
-	data, err := os.ReadFile(memoryFile)
-	if err != nil {
-		t.Fatalf("lecture de %q: %v", memoryFile, err)
-	}
-	if strings.Contains(string(data), "obsolète") {
-		t.Fatalf("MEMORY.md = %q, attendu que l'entrée obsolète ait été retirée par la maintenance", data)
-	}
-	if !strings.Contains(string(data), "préfère les réponses en français") {
-		t.Fatalf("MEMORY.md = %q, attendu que l'entrée toujours utile soit conservée", data)
-	}
-}
-
-// Une mémoire existante entièrement vidée par la maintenance (sentinel) doit
-// se traduire par un fichier vide, pas laisser l'ancien contenu en place.
-func TestCompactMemoryMaintenanceCanEmptyExistingFile(t *testing.T) {
-	server := fakeCompactionServer(t, "résumé", memoryNothingSentinel)
-	defer server.Close()
-	client := llm.New(server.URL, "", "test-model")
-
-	memoryFile := filepath.Join(t.TempDir(), "MEMORY.md")
-	if err := os.WriteFile(memoryFile, []byte("- plus rien d'utile ici\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	c := New("", 8192, 0.9, 0)
-	c.MemoryFile = memoryFile
-	c.AddUser("bonjour")
-	c.AddAssistant("salut")
-
-	if _, err := c.Compact(context.Background(), client); err != nil {
-		t.Fatalf("Compact: %v", err)
-	}
-
-	data, err := os.ReadFile(memoryFile)
-	if err != nil {
-		t.Fatalf("lecture de %q: %v", memoryFile, err)
-	}
-	if strings.TrimSpace(string(data)) != "" {
-		t.Fatalf("MEMORY.md = %q, attendu vide (sentinel \"rien à garder\")", data)
-	}
-}
-
-// Quand l'appel d'extraction ne trouve rien à retenir (sentinel
-// memoryNothingSentinel), Compact ne doit rien écrire du tout — y compris
-// ne pas créer le fichier s'il n'existait pas encore.
-func TestCompactWritesNothingWhenExtractionFindsNothing(t *testing.T) {
-	server := fakeCompactionServer(t, "résumé", memoryNothingSentinel)
-	defer server.Close()
-	client := llm.New(server.URL, "", "test-model")
-
-	memoryFile := filepath.Join(t.TempDir(), "MEMORY.md")
-	c := New("", 8192, 0.9, 0)
-	c.MemoryFile = memoryFile
-	c.AddUser("bonjour")
-	c.AddAssistant("salut")
-
-	if _, err := c.Compact(context.Background(), client); err != nil {
-		t.Fatalf("Compact: %v", err)
-	}
-
-	if _, err := os.Stat(memoryFile); !os.IsNotExist(err) {
-		t.Fatalf("MEMORY.md ne devrait pas avoir été créé (extraction = sentinel \"rien\"), stat err=%v", err)
-	}
-}
-
 // Un serveur qui renvoie un contenu vide (cas observé : un modèle qui
 // répond par un tool_call plutôt que du texte, alors qu'aucun outil n'est
 // proposé à cet appel) ne doit jamais produire un résumé vide silencieux :
 // Compact doit échouer explicitement plutôt que de remplacer l'historique
 // par un message creux.
 func TestCompactFailsOnEmptySummaryInsteadOfCorruptingHistory(t *testing.T) {
-	server := fakeCompactionServer(t, "", memoryNothingSentinel)
+	server := fakeCompactionServer(t, "")
 	defer server.Close()
 	client := llm.New(server.URL, "", "test-model")
 
@@ -327,36 +144,6 @@ func TestCompactFailsOnEmptySummaryInsteadOfCorruptingHistory(t *testing.T) {
 
 	if len(c.Messages) != len(before) {
 		t.Fatalf("historique modifié malgré l'échec: %+v", c.Messages)
-	}
-}
-
-// La maintenance mémoire a lieu APRÈS le résumé, jamais en parallèle (les
-// serveurs locaux partagent une même réserve de contexte entre générations
-// simultanées, voir Compact), et seulement si le résumé a réussi.
-func TestCompactPersistsMemoryOnlyAfterSuccessfulSummary(t *testing.T) {
-	memoryFile := filepath.Join(t.TempDir(), "MEMORY.md")
-
-	failing := fakeCompactionServer(t, "", "- préfère les réponses en français")
-	defer failing.Close()
-	c := New("", 8192, 0.9, 0)
-	c.MemoryFile = memoryFile
-	c.AddUser("bonjour")
-	c.AddAssistant("salut")
-	if _, err := c.Compact(context.Background(), llm.New(failing.URL, "", "test-model")); err == nil {
-		t.Fatal("attendu une erreur (résumé vide dans ce test)")
-	}
-	if _, err := os.Stat(memoryFile); !os.IsNotExist(err) {
-		t.Fatalf("MEMORY.md ne devrait pas être écrit quand le résumé échoue (err=%v)", err)
-	}
-
-	ok := fakeCompactionServer(t, "résumé", "- préfère les réponses en français")
-	defer ok.Close()
-	if _, err := c.Compact(context.Background(), llm.New(ok.URL, "", "test-model")); err != nil {
-		t.Fatalf("Compact: %v", err)
-	}
-	data, err := os.ReadFile(memoryFile)
-	if err != nil || !strings.Contains(string(data), "préfère les réponses en français") {
-		t.Fatalf("MEMORY.md = %q (err=%v), attendu l'extraction après un résumé réussi", data, err)
 	}
 }
 
@@ -537,7 +324,7 @@ func TestDropOldestKeepsToolGroupsAndLastMessage(t *testing.T) {
 // quand même refuser ce contenu plutôt que de le prendre pour un résumé.
 func TestCompactFailsOnToolCallArtifactInsteadOfCorruptingHistory(t *testing.T) {
 	escaped := "<tool_call>\n<function=run_shell>\n<parameter=command>\ncat > /tmp/x.md\nEOF\n</parameter>\n</function>\n</tool_call>"
-	server := fakeCompactionServer(t, escaped, memoryNothingSentinel)
+	server := fakeCompactionServer(t, escaped)
 	defer server.Close()
 	client := llm.New(server.URL, "", "test-model")
 
@@ -552,29 +339,6 @@ func TestCompactFailsOnToolCallArtifactInsteadOfCorruptingHistory(t *testing.T) 
 
 	if len(c.Messages) != len(before) {
 		t.Fatalf("historique modifié malgré l'échec: %+v", c.Messages)
-	}
-}
-
-// Même défense côté extraction mémoire : un appel d'outil échappé en texte
-// ne doit jamais être écrit dans MEMORY.md.
-func TestCompactSkipsMemoryOnToolCallArtifact(t *testing.T) {
-	escaped := "<tool_call>\n<function=run_shell>\n<parameter=command>\ncat > /tmp/x.md\nEOF\n</parameter>\n</function>\n</tool_call>"
-	server := fakeCompactionServer(t, "résumé", escaped)
-	defer server.Close()
-	client := llm.New(server.URL, "", "test-model")
-
-	memoryFile := filepath.Join(t.TempDir(), "MEMORY.md")
-	c := New("", 8192, 0.9, 0)
-	c.MemoryFile = memoryFile
-	c.AddUser("bonjour")
-	c.AddAssistant("salut")
-
-	if _, err := c.Compact(context.Background(), client); err != nil {
-		t.Fatalf("Compact: %v", err)
-	}
-
-	if _, err := os.Stat(memoryFile); !os.IsNotExist(err) {
-		t.Fatalf("MEMORY.md ne devrait pas avoir été créé (extraction = appel d'outil échappé), stat err=%v", err)
 	}
 }
 
@@ -758,29 +522,5 @@ func TestIsContextOverflowNotTooGeneric(t *testing.T) {
 		if !IsContextOverflow(errors.New(m)) {
 			t.Errorf("%q doit être reconnu", m)
 		}
-	}
-}
-
-func TestWriteFileAtomicKeepsBackupAndReplacesSymlink(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "cible.txt")
-	os.WriteFile(target, []byte("precieux"), 0o644)
-	link := filepath.Join(dir, "MEMORY.md")
-	os.Symlink(target, link)
-
-	if err := writeFileAtomic(link, []byte("nouveau"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(target); string(b) != "precieux" {
-		t.Fatalf("la cible du lien a été écrasée: %q", b)
-	}
-	if b, _ := os.ReadFile(link); string(b) != "nouveau" {
-		t.Fatalf("contenu: %q", b)
-	}
-	if err := writeFileAtomic(link, []byte("v3"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(link + ".bak"); string(b) != "nouveau" {
-		t.Fatalf("sauvegarde: %q", b)
 	}
 }

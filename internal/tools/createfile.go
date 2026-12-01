@@ -51,6 +51,7 @@ func (t *CreateFileTool) Call(ctx context.Context, argsJSON string) (string, err
 	if args.Path == "" {
 		return "", fmt.Errorf(`paramètre "path" requis`)
 	}
+	args.Path = cleanModelPath(args.Path)
 	if err := requireAbsolutePath("path", args.Path); err != nil {
 		return "", err
 	}

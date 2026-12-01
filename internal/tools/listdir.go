@@ -26,7 +26,7 @@ type ListDirTool struct {
 func (t *ListDirTool) Name() string { return "list_dir" }
 
 func (t *ListDirTool) Description() string {
-	return "Liste les fichiers et sous-répertoires d'un répertoire local (comme `ls`), sans lire leur contenu ni les modifier. Contrairement aux autres outils fichiers, accessible pour n'importe quel répertoire lisible par le processus, sans permission ni confirmation préalable : utile pour explorer une arborescence avant de demander l'accès à un répertoire précis (request_directory_access) pour le lire ou y écrire."
+	return "Liste les fichiers et sous-répertoires d'un répertoire local (comme `ls`), sans lire leur contenu ni les modifier. Contrairement aux autres outils fichiers, accessible pour n'importe quel répertoire lisible par le processus, sans permission ni confirmation préalable : utile pour explorer une arborescence avant de demander l'accès à un répertoire précis (request_directory_access) pour le lire ou y écrire. Ne l'utilise PAS pour retrouver un fichier ou un symbole dont tu ne connais pas l'emplacement (pas de list_dir en cascade dans les sous-répertoires) : utilise search_files, qui cherche par nom et par contenu, récursivement, en un seul appel."
 }
 
 func (t *ListDirTool) ParametersSchema() json.RawMessage {
@@ -52,6 +52,7 @@ func (t *ListDirTool) Call(ctx context.Context, argsJSON string) (string, error)
 	if args.Path == "" {
 		return "", fmt.Errorf(`paramètre "path" requis`)
 	}
+	args.Path = cleanModelPath(args.Path)
 	if err := requireAbsolutePath("path", args.Path); err != nil {
 		return "", err
 	}

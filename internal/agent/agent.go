@@ -14,6 +14,7 @@ import (
 
 	"bot/internal/convo"
 	"bot/internal/llm"
+	"bot/internal/skills"
 	"bot/internal/tools"
 )
 
@@ -35,7 +36,12 @@ const (
 // indiquera de toute façon explicitement s'il manque une autorisation
 // (l'utilisateur est alors sollicité automatiquement, voir
 // request_directory_access).
-const ToolUsagePrompt = `Des outils sont disponibles. Quand une demande peut être satisfaite par un outil (lire un fichier, exécuter une commande, faire une requête HTTP...), appelle-le directement au lieu de décrire ce que tu ferais ou de demander la permission toi-même : l'outil indiquera explicitement s'il manque une autorisation, auquel cas l'utilisateur sera sollicité automatiquement. Ne devine jamais si tu as accès à quelque chose : essaie l'outil, et adapte ta réponse au résultat réel qu'il retourne. Le contexte est limité : pour lire un fichier, préfère read_file avec "search" ou "offset"/"length" à une lecture complète, et pour le modifier, utilise edit_file (remplacement ciblé), et create_file pour créer un fichier. Les outils MCP (Slack, etc.) ne servent que si la demande concerne explicitement ce service (ses messages, canaux, données) : pour une recherche d'information générale, utilise la recherche web (browser_fetch, ou run_shell avec curl) et non un outil MCP.`
+const ToolUsagePrompt = `Des outils sont disponibles. Règles d'usage :
+- Agis, ne décris pas : quand une demande peut être satisfaite par un outil (lire un fichier, exécuter une commande, faire une requête HTTP...), appelle-le directement au lieu de décrire ce que tu ferais ou de demander la permission toi-même. L'outil indique explicitement s'il manque une autorisation, auquel cas l'utilisateur est sollicité automatiquement.
+- Ne devine jamais si tu as accès à quelque chose : essaie l'outil et adapte ta réponse au résultat réel.
+- Fichiers : le contexte est limité. Lis avec read_file en utilisant "search" ou "offset"/"length" plutôt qu'en entier ; modifie avec edit_file (remplacement ciblé) ; crée avec create_file.
+- JSON : utilise edit_json (jamais create_file). Si le fichier est gros (risque de dépasser ta limite de sortie), crée un squelette minimal (op "set", pointer "", value {} ou []), puis ajoute le contenu par morceaux modestes (op append/set/merge au chemin voulu), un morceau par appel.
+- Outils MCP (Slack, etc.) : uniquement si la demande concerne explicitement ce service (ses messages, canaux, données). Pour une recherche d'information générale, utilise la recherche web (browser_fetch, ou run_shell avec curl).`
 
 // VerificationPrompt impose de valider ses hypothèses AVANT d'agir plutôt
 // que de les découvrir par l'échec : chaque appel d'outil ou de commande
@@ -43,18 +49,33 @@ const ToolUsagePrompt = `Des outils sont disponibles. Quand une demande peut êt
 // options réellement supportées), pas sur la mémoire du modèle, qui invente
 // volontiers des chemins, des flags ou des signatures de scripts.
 const VerificationPrompt = `Règle de vérification préalable : ne fais AUCUNE supposition sur l'état du système ou sur l'interface d'une commande — vérifie-la avant d'agir.
-- Fichiers : avant de modifier un fichier (edit_file), vérifie qu'il existe à ce chemin exact (list_dir, ou run_shell avec find/ls) et lis le passage concerné (read_file avec "search"/"offset") pour copier le texte exact. Ne devine jamais un chemin : cherche-le d'abord (find, grep -rn). Avant create_file, vérifie que le fichier n'existe pas déjà et que le répertoire parent existe.
+- Fichiers : avant de modifier un fichier (edit_file), vérifie qu'il existe à ce chemin exact (list_dir pour voir UN répertoire connu ; search_files si tu ne connais pas l'emplacement exact) et lis le passage concerné (read_file avec "search"/"offset") pour copier le texte exact. Ne devine jamais un chemin : cherche-le d'abord avec search_files (par nom ou par contenu, en une seule requête) plutôt qu'en enchaînant des list_dir ou des find/grep -rn. Avant create_file, vérifie que le fichier n'existe pas déjà et que le répertoire parent existe.
 - Commandes : avant d'utiliser une commande dont tu n'es pas absolument certain de la syntaxe ou des options dans CET environnement, vérifie qu'elle existe (command -v <cmd>) puis lis son aide (<cmd> --help, <cmd> -h, man <cmd> | head -n 80, ou <cmd> <sous-commande> --help). N'invente jamais un flag, une sous-commande ou un ordre d'arguments.
 - Scripts et programmes du projet : avant de lancer un script (Makefile, package.json, *.sh, CLI maison...), lis-le (ou son --help / la section d'usage) pour connaître les options, arguments et variables d'environnement qu'il accepte réellement.
 - Ressources : avant d'agir sur un dépôt, une branche, un service, un conteneur, un paquet ou une version, vérifie son état réel (git status/branch, ls, docker ps, --version...).
 - Si une vérification contredit ton hypothèse, abandonne l'hypothèse et suis la réalité observée. Si une commande échoue (option inconnue, fichier introuvable, usage affiché), ne retente PAS une variante au hasard : lis l'aide ou cherche la cause réelle d'abord.
-- Regroupe ces vérifications en commandes courtes et peu coûteuses (une seule ligne shell peut vérifier plusieurs choses), et ne vérifie pas ce que tu viens déjà d'observer dans cette conversation.`
+- Regroupe ces vérifications en commandes courtes et peu coûteuses (une seule ligne shell peut vérifier plusieurs choses), et ne vérifie pas ce que tu viens déjà d'observer dans cette conversation (cette économie ne vaut que AVANT d'agir : le contrôle final des résultats, lui, est toujours à refaire).`
 
-// AppendToolUsagePrompt ajoute ToolUsagePrompt et VerificationPrompt au
+// CompletionCheckPrompt complète VerificationPrompt (qui valide les
+// hypothèses AVANT d'agir) par le contrôle symétrique APRÈS : un modèle
+// déclare volontiers « c'est fait » sur la foi de l'appel d'outil qu'il
+// vient d'émettre, sans avoir relu l'effet réel (édition qui ne s'est pas
+// appliquée, commande qui a affiché un avertissement, étape oubliée d'une
+// demande en plusieurs parties). Il doit donc, avant sa réponse finale,
+// refaire l'inventaire de la demande et constater chaque résultat.
+const CompletionCheckPrompt = `Règle de vérification finale : avant ta réponse finale à une tâche qui a modifié quelque chose (fichier, commande à effet de bord, envoi, configuration...), fais un dernier contrôle — un appel d'outil réussi ne prouve pas que le résultat est bon.
+1. Relis la demande initiale et liste tout ce qu'elle exigeait (chaque partie, fichier, contrainte). Aucun point ne doit être oublié ni simplifié.
+2. Constate l'état réel de chaque résultat avec un outil : relis le passage modifié, liste le fichier créé, relance le test ou la commande, vérifie le code de sortie et lis les avertissements. Pour des modifications en série, vérifie l'ensemble en une seule commande (grep -c, ls, script de contrôle d'une skill...).
+3. En cas d'écart, corrige puis revérifie ; ne conclus pas tant qu'il subsiste.
+4. Supprime tes fichiers de travail (scratchpad, temporaires) et vérifie l'absence d'effet de bord non voulu.
+5. Rapporte fidèlement : ce qui est fait ET vérifié (et comment), ce qui est fait mais non vérifiable, ce qui n'a pas pu être fait. N'écris jamais « terminé » pour un point non contrôlé. Pas de contrôle nécessaire pour une simple question ou lecture.`
+
+// AppendToolUsagePrompt ajoute ToolUsagePrompt, VerificationPrompt et
+// CompletionCheckPrompt au
 // system prompt de conv. À appeler une fois, quand le registre d'outils de
 // la session/du message n'est pas vide.
 func AppendToolUsagePrompt(conv *convo.Conversation) {
-	conv.SystemPrompt = strings.TrimSpace(conv.SystemPrompt + "\n\n" + ToolUsagePrompt + "\n\n" + VerificationPrompt)
+	conv.SystemPrompt = strings.TrimSpace(conv.SystemPrompt + "\n\n" + ToolUsagePrompt + "\n\n" + VerificationPrompt + "\n\n" + CompletionCheckPrompt)
 }
 
 // AppendWorkingDirPrompt indique au modèle le répertoire courant du
@@ -96,47 +117,31 @@ const TypoPrompt = `L'utilisateur peut parfois faire des fautes d'orthographe ou
 // moyen fiable de la connaître), pour qu'il situe correctement « aujourd'hui »,
 // « demain », « cette semaine », etc.
 func DatePrompt(now time.Time) string {
-	return "Date actuelle : " + now.Format("Monday 2 January 2006") + " (" + now.Format("2006-01-02") + ")."
+	jours := [...]string{"dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"}
+	mois := [...]string{"janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"}
+	return fmt.Sprintf("Date actuelle : %s %d %s %d (%s).", jours[now.Weekday()], now.Day(), mois[now.Month()-1], now.Year(), now.Format("2006-01-02"))
 }
 
 // WorkspacePrompt décrit l'architecture du workspace persistant du modèle
 // (workspaceDir), pour qu'il sache où écrire quoi : skillsDir (déclarations
 // de skills, à ne modifier que pour en ajouter une nouvelle), scratchDir
 // (ses propres fichiers de travail, qu'il est censé nettoyer lui-même en fin
-// de tâche), memoryFile (mémoire long terme, voir plus bas) vs. /tmp
-// (fichiers vraiment éphémères, à ne jamais faire s'accumuler dans le
-// workspace). Ajouté systématiquement au system prompt (voir main.go),
-// indépendamment des outils, comme ReflectionPrompt : un modèle sans accès
-// fichier n'en tire simplement aucun parti.
+// de tâche) vs. /tmp (fichiers vraiment éphémères, à ne jamais faire
+// s'accumuler dans le workspace). Ajouté systématiquement au system prompt
+// (voir main.go), indépendamment des outils, comme ReflectionPrompt : un
+// modèle sans accès fichier n'en tire simplement aucun parti.
 //
-// memoryContent, si non vide, est le contenu de memoryFile au démarrage,
-// injecté tel quel dans le prompt (voir main.go) : compter sur le modèle
-// pour penser à appeler read_file dessus avant de répondre s'est révélé peu
-// fiable en pratique (un modèle qui voit "MEMORY.md" dans un list_dir n'a
-// pas forcément le réflexe de le lire) — l'avoir toujours sous les yeux
-// supprime ce pari. Contrepartie acceptée, comme pour les skills (dont seuls
-// nom/description sont chargés au démarrage) : une modification faite en
-// cours de session (par le modèle ou par une compaction automatique)
-// n'apparaît qu'après redémarrage, pas dans le reste de la session en cours.
-func WorkspacePrompt(workspaceDir, skillsDir, scratchDir, memoryFile, memoryContent string) string {
-	memorySection := fmt.Sprintf(`- %s : ta mémoire long terme, censée survivre à cette conversation (contrairement au reste, qui n'existe que le temps de la tâche en cours). Écris-y (edit_file avec "append": true pour compléter sans relire, ou par remplacement ciblé pour corriger un passage — jamais une réécriture complète qui écraserait l'existant) quand l'utilisateur te demande explicitement de retenir quelque chose, ou quand tu identifies toi-même un fait/une préférence/une contrainte qui mériterait de survivre à un reset de la conversation — une compaction automatique du contexte y ajoute aussi, de son côté, ce qu'elle juge digne d'être retenu.`, memoryFile)
-	if memoryContent != "" {
-		memorySection += fmt.Sprintf(`
-  Son contenu, tel qu'il était au démarrage de cette session, est reproduit ci-dessous : CONSULTE-LE avant de répondre à toute question sur le contexte de l'utilisateur (préférences, projets en cours, faits déjà donnés) ou avant de dire que tu ne sais pas — ne demande jamais à l'utilisateur une information qui s'y trouve déjà. S'il a pu changer depuis (une écriture plus tard dans cette session, ou une compaction automatique), relis-le directement (read_file) pour la version à jour.
-  --- contenu de %s (au démarrage) ---
-%s
-  --- fin de %s ---`, memoryFile, memoryContent, memoryFile)
-	} else {
-		memorySection += " Vide pour l'instant : lis-le (read_file) si tu veux vérifier, mais rien n'y a encore été consigné."
-	}
-
+// Pas de fichier de mémoire ici : la mémoire long terme est le graphe de
+// connaissances (voir internal/ontology), dont les concepts pertinents sont
+// ajoutés au message de l'utilisateur avant chaque requête (voir
+// ontology.Store.Annotate).
+func WorkspacePrompt(workspaceDir, skillsDir, scratchDir string) string {
 	return fmt.Sprintf(`Ton workspace persistant est %s (accessible sans demander de permission). Il contient :
 - %s : les skills déclarées, à ne modifier que pour en déclarer une nouvelle (voir la skill "creer-une-skill" pour le format).
-- %s : ton scratchpad, pour tes propres fichiers de travail pendant une tâche (brouillons, fichiers générés, résultats intermédiaires...). En fin de traitement d'une tâche, utilise list_dir dessus et supprime (via run_shell, si disponible) ce qui n'a plus d'utilité : ne le laisse pas s'accumuler d'une tâche à l'autre.
-%s
+- %s : ton scratchpad, pour tes propres fichiers de travail pendant une tâche (brouillons, fichiers générés, résultats intermédiaires...). Il est nettoyé lors de la vérification finale de chaque tâche (voir la règle de vérification finale) : ne le laisse pas s'accumuler d'une tâche à l'autre.
 - D'autres fichiers à la racine du workspace sont des réglages internes au harnais (permissions accordées, configuration git du sandbox...) : ne les modifie pas toi-même.
 
-Pour un fichier vraiment éphémère (utile seulement le temps d'une commande ou d'un pipeline shell, à jeter immédiatement après, jamais à relire plus tard) : utilise /tmp plutôt que le scratchpad, lui aussi accessible sans permission — ça évite d'encombrer un espace censé rester lisible d'une tâche à l'autre.`, workspaceDir, skillsDir, scratchDir, memorySection)
+Pour un fichier vraiment éphémère (utile seulement le temps d'une commande ou d'un pipeline shell, à jeter immédiatement après, jamais à relire plus tard) : utilise /tmp plutôt que le scratchpad, lui aussi accessible sans permission — ça évite d'encombrer un espace censé rester lisible d'une tâche à l'autre.`, workspaceDir, skillsDir, scratchDir)
 }
 
 // EventKind distingue le début d'un appel d'outil de son résultat, pour
@@ -350,6 +355,9 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 	// d'affilée en ce moment".
 	consecutiveShellFailures := 0
 	truncationRecoveries := 0
+	// skillsNudged : skills déjà signalées comme annoncées-sans-être-lues
+	// dans ce Run, pour ne bloquer qu'une fois chacune (pas de boucle).
+	skillsNudged := map[string]bool{}
 	// Rappel de skill ajouté à la demande de l'utilisateur AVANT que le modèle
 	// n'agisse (voir skillReminder) : plus efficace qu'un refus a posteriori.
 	if all := skillsFromContext(ctx); len(all) > 0 {
@@ -480,7 +488,37 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 			}
 		}
 
+		// Garde-fou de cohérence : le modèle a cité une skill dans sa
+		// réflexion mais n'en lit pas le fichier dans ce lot. On n'exécute
+		// pas le lot (chaque appel reçoit tout de même son résultat "tool")
+		// et on lui rappelle de lire la skill d'abord. Une fois par skill.
+		var skillBlock string
+		if all := skillsFromContext(ctx); len(all) > 0 {
+			note := msg.ReasoningContent + "\n" + msg.Content
+			var fresh []skills.Skill
+			for _, sk := range announcedUnreadSkills(all, note, conv.Full()) {
+				if !skillsNudged[sk.Path] {
+					skillsNudged[sk.Path] = true
+					fresh = append(fresh, sk)
+				}
+			}
+			if len(fresh) > 0 {
+				skillBlock = skillAnnouncedNudge(fresh)
+				if onEvent != nil {
+					onEvent(Event{Kind: EventWarning, Result: "skill annoncée mais non lue : lot d'appels non exécuté"})
+				}
+			}
+		}
+
 		for _, tc := range msg.ToolCalls {
+			if skillBlock != "" {
+				conv.AppendRaw(llm.Message{Role: "tool", ToolCallID: tc.ID, Content: skillBlock})
+				if onEvent != nil {
+					onEvent(Event{Kind: EventToolCall, Tool: tc.Function.Name, Args: tc.Function.Arguments})
+					onEvent(Event{Kind: EventToolResult, Tool: tc.Function.Name, Result: skillBlock})
+				}
+				continue
+			}
 			// Annulé (Ctrl+C...) en cours de lot : les appels restants ne sont
 			// PAS exécutés (un edit_file/create_file ne regarde pas ctx et
 			// s'appliquerait quand même), mais chacun reçoit son résultat

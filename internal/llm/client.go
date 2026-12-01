@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -137,6 +138,9 @@ type Client struct {
 	// withRetry). MaxRetries = 0 désactive les relances.
 	MaxRetries   int
 	RetryBackoff time.Duration
+
+	// responseFormat : posé par ChatJSONStream sur une copie du client.
+	responseFormat *responseFormat
 }
 
 // DefaultTimeout : durée maximale d'une requête complète au LLM (voir
@@ -172,8 +176,61 @@ type chatRequest struct {
 	MaxTokens     int            `json:"max_tokens,omitempty"`
 	// ChatTemplateKwargs : enable_thinking pour les Qwen3.x (llama.cpp /
 	// Unsloth). Omis quand Client.EnableThinking est nil (défaut serveur).
-	ChatTemplateKwargs map[string]any `json:"chat_template_kwargs,omitempty"`
-	ReasoningEffort    string         `json:"reasoning_effort,omitempty"`
+	ChatTemplateKwargs map[string]any  `json:"chat_template_kwargs,omitempty"`
+	ReasoningEffort    string          `json:"reasoning_effort,omitempty"`
+	ResponseFormat     *responseFormat `json:"response_format,omitempty"`
+}
+
+// responseFormat : sortie structurée (format OpenAI, repris par llama.cpp qui
+// convertit le schéma en grammaire GBNF : le décodage ne peut alors produire
+// que du JSON conforme).
+type responseFormat struct {
+	Type       string `json:"type"`
+	JSONSchema struct {
+		Name   string          `json:"name"`
+		Strict bool            `json:"strict"`
+		Schema json.RawMessage `json:"schema"`
+	} `json:"json_schema"`
+}
+
+func newResponseFormat(name string, schema json.RawMessage) *responseFormat {
+	rf := &responseFormat{Type: "json_schema"}
+	rf.JSONSchema.Name = name
+	rf.JSONSchema.Strict = true
+	rf.JSONSchema.Schema = schema
+	return rf
+}
+
+// ChatJSONStream comme ChatCompletionStream (sans tools), mais contraint la
+// réponse à schema (JSON Schema) via response_format. Si le serveur refuse le
+// paramètre (status 400/422 ou erreur « response_format »/« grammar »/
+// « schema »), la requête est rejouée sans contrainte : l'appelant doit donc
+// garder un décodage tolérant du texte renvoyé.
+func (c *Client) ChatJSONStream(ctx context.Context, messages []Message, name string, schema json.RawMessage) (Message, Usage, error) {
+	constrained := *c
+	constrained.responseFormat = newResponseFormat(name, schema)
+	msg, usage, err := constrained.ChatCompletionStream(ctx, messages, nil, StreamCallbacks{})
+	if err != nil && isFormatRejected(err) {
+		return c.ChatCompletionStream(ctx, messages, nil, StreamCallbacks{})
+	}
+	return msg, usage, err
+}
+
+func isFormatRejected(err error) bool {
+	var se *statusError
+	if errors.As(err, &se) {
+		return se.status == http.StatusBadRequest || se.status == http.StatusUnprocessableEntity
+	}
+	var srv *serverError
+	if errors.As(err, &srv) {
+		m := strings.ToLower(srv.message)
+		for _, k := range []string{"response_format", "grammar", "schema"} {
+			if strings.Contains(m, k) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type chatResponse struct {
@@ -296,6 +353,7 @@ func (c *Client) chatCompletionOnce(ctx context.Context, messages []Message, too
 
 		ChatTemplateKwargs: c.templateKwargs(),
 		ReasoningEffort:    c.ReasoningEffort,
+		ResponseFormat:     c.responseFormat,
 	})
 	if err != nil {
 		return Message{}, Usage{}, err
@@ -457,6 +515,7 @@ func (c *Client) chatCompletionStreamOnce(ctx context.Context, messages []Messag
 
 		ChatTemplateKwargs: c.templateKwargs(),
 		ReasoningEffort:    c.ReasoningEffort,
+		ResponseFormat:     c.responseFormat,
 	})
 	if err != nil {
 		return Message{}, Usage{}, err

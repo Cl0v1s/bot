@@ -2,6 +2,7 @@ package llm
 
 import (
 	"errors"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -58,6 +59,93 @@ func repeatTail(s string) (int, bool) {
 				cut--
 			}
 			return cut, true
+		}
+	}
+	return lineLoopTail(s)
+}
+
+const (
+	// lineLoopWindow : fin de texte examinée par lineLoopTail.
+	lineLoopWindow = 3000
+	// lineLoopMinLines : nombre minimal de lignes non vides dans la fenêtre.
+	lineLoopMinLines = 24
+	// lineLoopMinRepeats : une ligne vue au moins autant de fois est
+	// "répétée".
+	lineLoopMinRepeats = 4
+	// lineLoopMinLen : longueur minimale (octets) d'au moins une ligne
+	// répétée, pour ne pas couper "Oui." / "---" légitimes.
+	lineLoopMinLen = 16
+)
+
+// lineLoopTail détecte les boucles "floues" que repeatTail rate : un cycle
+// de lignes quasi identiques dont une seule varie ("Ready. / I'll go. /
+// Actually, I'll just produce the response. / One last thing: <variante>").
+// Une boucle = la grande majorité des lignes de la fin du texte sont des
+// lignes déjà répétées, dont au moins une est longue. Retourne le nombre
+// d'octets à retirer pour ne garder que le premier passage.
+func lineLoopTail(s string) (int, bool) {
+	if len(s) > lineLoopWindow {
+		s = s[len(s)-lineLoopWindow:]
+		// première ligne probablement tronquée : on l'écarte
+		if i := strings.IndexByte(s, '\n'); i >= 0 {
+			s = s[i+1:]
+		}
+	}
+	base := 0 // offset de s dans lui-même ; lignes balayées avec leur position
+	type line struct {
+		text string
+		pos  int
+	}
+	var lines []line
+	for pos := 0; pos < len(s); {
+		end := strings.IndexByte(s[pos:], '\n')
+		var l string
+		next := len(s)
+		if end < 0 {
+			l = s[pos:]
+		} else {
+			l = s[pos : pos+end]
+			next = pos + end + 1
+		}
+		if t := strings.ToLower(strings.TrimSpace(l)); t != "" {
+			lines = append(lines, line{t, base + pos})
+		}
+		pos = next
+	}
+	if len(lines) < lineLoopMinLines {
+		return 0, false
+	}
+	freq := map[string]int{}
+	for _, l := range lines {
+		freq[l.text]++
+	}
+	repeated, long := 0, false
+	for _, l := range lines {
+		if freq[l.text] >= lineLoopMinRepeats {
+			repeated++
+			if len(l.text) >= lineLoopMinLen {
+				long = true
+			}
+		}
+	}
+	if !long || repeated*10 < len(lines)*7 {
+		return 0, false
+	}
+	// Garde le premier passage : coupe dès la 2e occurrence de la première
+	// ligne répétée.
+	var first string
+	for _, l := range lines {
+		if freq[l.text] >= lineLoopMinRepeats {
+			first = l.text
+			break
+		}
+	}
+	seen := 0
+	for _, l := range lines {
+		if l.text == first {
+			if seen++; seen == 2 {
+				return len(s) - l.pos, true
+			}
 		}
 	}
 	return 0, false

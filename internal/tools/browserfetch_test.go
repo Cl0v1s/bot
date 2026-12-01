@@ -242,7 +242,7 @@ func TestFirefoxWebDriverFlowSuccess(t *testing.T) {
 	client := server.Client()
 	base := server.URL
 
-	if err := waitForGeckodriver(context.Background(), client, base); err != nil {
+	if err := waitForGeckodriver(context.Background(), client, base, nil); err != nil {
 		t.Fatalf("waitForGeckodriver: %v", err)
 	}
 	sessionID, err := newFirefoxSession(context.Background(), client, base, "fake-firefox-binary", "127.0.0.1:9")
@@ -557,5 +557,26 @@ func TestBrowserFetchPaginationAndSearchUseCache(t *testing.T) {
 	}
 	if _, err := tool.Call(context.Background(), args(`,"offset":5,"search":"x"`)); err == nil {
 		t.Fatal("offset + search doivent être refusés")
+	}
+}
+
+// Un geckodriver déjà occupé (ready=false) ou un processus mort avant d'être prêt
+// est refusé : pas de session ouverte à la place d'un autre client.
+func TestWaitForGeckodriverRefusesBusyOrDead(t *testing.T) {
+	busy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"value":{"ready":false}}`))
+	}))
+	defer busy.Close()
+	if err := waitForGeckodriver(context.Background(), busy.Client(), busy.URL, nil); err == nil {
+		t.Fatal("geckodriver occupé accepté")
+	}
+	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"value":{"ready":true}}`))
+	}))
+	defer ok.Close()
+	dead := make(chan struct{})
+	close(dead)
+	if err := waitForGeckodriver(context.Background(), ok.Client(), ok.URL, dead); err == nil {
+		t.Fatal("processus mort accepté (imposteur sur le port)")
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"bot/internal/agent"
 	"bot/internal/convo"
@@ -41,14 +42,11 @@ type Options struct {
 	ContextMaskAt      float64
 	ContextKeepToolRes int
 
-	// MemoryFile : voir convo.Conversation.MemoryFile — "" = désactivé.
-	// ATTENTION : le corps d'un mail entrant est un contenu non fiable (voir
-	// Tools ci-dessous) ; l'activer expose l'extraction mémoire de la
-	// compaction à un mail malveillant qui y injecterait une "mémoire"
-	// persistante, susceptible d'influencer le modèle bien au-delà de ce
-	// seul mail — y compris en mode chat, ce fichier étant partagé. Accepté
-	// en connaissance de cause à la demande explicite de l'opérateur.
-	MemoryFile string
+	// Ontology : si non nil, les concepts clés de chaque mail reçu sont
+	// recherchés dans le graphe de connaissances, et ce qu'il en sait est
+	// ajouté au message transmis au modèle comme sa « mémoire » (voir
+	// ontology.Store.Annotate).
+	Ontology *ontology.Store
 
 	// Conversations : historique de conversation par fil de discussion (voir
 	// threadKey/normalizeSubject), pour qu'une réponse dans un fil en cours
@@ -66,7 +64,7 @@ type Options struct {
 	// internal/ontology) avec les échanges des fils qui ont reçu une réponse
 	// pendant un cycle de poll. L'extraction a lieu à la fin du cycle, une
 	// fois tous les mails traités, pour ne pas retarder les réponses ni
-	// concurrencer leur génération sur le serveur LLM. Comme pour MemoryFile,
+	// concurrencer leur génération sur le serveur LLM. Comme pour le rappel (Ontology),
 	// le contenu des mails est non fiable : seuls les expéditeurs autorisés
 	// (AllowFrom) sont traités, mais un mail peut tout de même y injecter de
 	// faux "faits" — accepté à la demande explicite de l'opérateur.
@@ -216,7 +214,6 @@ func (o Options) getOrCreateConversation(senderAddr, subject string) *convo.Conv
 	}
 
 	conv := convo.New(o.SystemPrompt, o.ContextMaxTokens, o.ContextCompactAt, o.ContextKeepLast)
-	conv.MemoryFile = o.MemoryFile
 	conv.MaskAt, conv.KeepToolResults = o.ContextMaskAt, o.ContextKeepToolRes
 	if !o.Tools.Empty() {
 		agent.AppendToolUsagePrompt(conv)
@@ -362,6 +359,14 @@ func safeHandleMessage(ctx context.Context, client *llm.Client, ic *imapclient.C
 
 func handleMessage(ctx context.Context, client *llm.Client, ic *imapclient.Client, opts Options, seq int) error {
 	raw, err := ic.FetchRFC822(seq)
+	if errors.Is(err, imapclient.ErrMessageTooLarge) {
+		// Définitif : jamais chargé en mémoire, jamais retenté à chaque poll.
+		log.Printf("mailbot: %v, mail ignoré", err)
+		if err := ic.MarkSeen(seq); err != nil {
+			return fmt.Errorf("marquage lu: %w", err)
+		}
+		return nil
+	}
 	if err != nil {
 		return opts.failOrDrop(ic, seq, fmt.Sprintf("seq:%d#fetch", seq), maxIngestFailures, fmt.Errorf("fetch: %w", err))
 	}
@@ -415,7 +420,7 @@ func handleMessage(ctx context.Context, client *llm.Client, ic *imapclient.Clien
 
 	body := parsed.Body
 	if opts.MaxBodyChars > 0 && len(body) > opts.MaxBodyChars {
-		body = body[:opts.MaxBodyChars] + "\n[... contenu tronqué ...]"
+		body = truncateUTF8(body, opts.MaxBodyChars) + "\n[... contenu tronqué ...]"
 	}
 
 	// Volontairement aucun framing ni métadonnée (pas de "De:"/"Sujet:", pas
@@ -432,7 +437,7 @@ func handleMessage(ctx context.Context, client *llm.Client, ic *imapclient.Clien
 	// Copie complète plutôt qu'une simple longueur, car une compaction
 	// pendant le tour peut réécrire conv.Messages.
 	saved := append([]llm.Message(nil), conv.Messages...)
-	conv.AddUser(userMessage)
+	conv.AddUser(opts.Ontology.Annotate(ctx, userMessage))
 
 	var reply string
 	var accesses accessLog
@@ -609,4 +614,16 @@ func (o Options) sendReply(ic *imapclient.Client, seq int, parsed *parsedMail, s
 
 	log.Printf("mailbot: réponse envoyée à %s", senderAddr)
 	return nil
+}
+
+// truncateUTF8 coupe s à n octets au plus, sans jamais couper un caractère
+// multi-octets en deux.
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

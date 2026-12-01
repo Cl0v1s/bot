@@ -1,12 +1,12 @@
 package tools
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,16 +36,78 @@ type cdpMessage struct {
 // commandes (chacune avec un id croissant) et lecture séquentielle des
 // messages qui arrivent.
 type cdpSession struct {
-	ws     *wsConn
-	nextID int
+	ws        cdpTransport
+	nextID    int
+	sessionID string // session CDP "à plat" (flatten) de la page ; "" = niveau navigateur
 }
 
-func newCDPSession(ws *wsConn) *cdpSession { return &cdpSession{ws: ws} }
+// cdpTransport : canal de messages CDP complets (un message JSON par appel).
+// Implémenté par pipeTransport (Chrome réel) et wsConn (tests).
+type cdpTransport interface {
+	WriteText(payload []byte) error
+	ReadMessage() ([]byte, error)
+}
+
+func newCDPSession(ws cdpTransport) *cdpSession { return &cdpSession{ws: ws} }
+
+// maxCDPMessageBytes borne un message reçu de Chrome (le corps d'un média
+// transite en base64 dans une seule réponse : 25 Mio de média ≈ 34 Mio).
+const maxCDPMessageBytes = 128 << 20
+
+// pipeTransport parle CDP sur les deux descripteurs hérités par Chrome avec
+// --remote-debugging-pipe (fd 3 : commandes vers Chrome ; fd 4 : réponses et
+// événements), messages JSON terminés par un octet NUL. Aucun port réseau :
+// rien n'est joignable par un autre processus de la machine.
+type pipeTransport struct {
+	w  *os.File // vers Chrome
+	r  *os.File // depuis Chrome
+	br *bufio.Reader
+}
+
+func (p *pipeTransport) WriteText(payload []byte) error {
+	_, err := p.w.Write(append(append([]byte(nil), payload...), 0))
+	return err
+}
+
+func (p *pipeTransport) ReadMessage() ([]byte, error) {
+	var msg []byte
+	for {
+		chunk, err := p.br.ReadSlice(0)
+		msg = append(msg, chunk...)
+		if len(msg) > maxCDPMessageBytes {
+			return nil, fmt.Errorf("message CDP trop volumineux (> %d octets)", maxCDPMessageBytes)
+		}
+		switch {
+		case err == nil:
+			return msg[:len(msg)-1], nil
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		default:
+			return nil, err
+		}
+	}
+}
+
+func (p *pipeTransport) setDeadline(t time.Time) error {
+	if err := p.r.SetReadDeadline(t); err != nil {
+		return err
+	}
+	return p.w.SetWriteDeadline(t)
+}
+
+func (p *pipeTransport) Close() error {
+	p.w.Close()
+	return p.r.Close()
+}
 
 func (s *cdpSession) send(method string, params any) (int, error) {
 	s.nextID++
 	id := s.nextID
-	payload, err := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
+	m := map[string]any{"id": id, "method": method, "params": params}
+	if s.sessionID != "" {
+		m["sessionId"] = s.sessionID
+	}
+	payload, err := json.Marshal(m)
 	if err != nil {
 		return 0, err
 	}
@@ -118,12 +180,40 @@ func browserProfileDir() string {
 	return filepath.Join(home, ".cache", "bot-chrome-profile")
 }
 
+// clearStaleChromeLock supprime les fichiers Singleton* d'un profil Chrome
+// quand leur propriétaire n'existe plus. Chrome est tué en SIGKILL à chaque
+// appel (voir fetchWithChromeCDP) et laisse alors son SingletonLock : si le
+// PID a été réutilisé, ou si le hostname a changé (conteneur), Chrome refuse
+// le profil (« déverrouillez le profil et recommencez »). On est sous
+// chromeProfileMu : aucun autre Chrome du bot n'utilise le profil. Un Chrome
+// visible lancé à la main (processus vivant sur cet hôte, nom « chrome »)
+// reste respecté.
+func clearStaleChromeLock(dir string) {
+	target, err := os.Readlink(filepath.Join(dir, "SingletonLock"))
+	if err != nil {
+		return // pas de verrou
+	}
+	if i := strings.LastIndex(target, "-"); i > 0 {
+		host, pidStr := target[:i], target[i+1:]
+		if h, _ := os.Hostname(); h == host {
+			if pid, err := strconv.Atoi(pidStr); err == nil && pid > 0 {
+				comm, _ := os.ReadFile("/proc/" + pidStr + "/comm")
+				if c := strings.ToLower(string(comm)); strings.Contains(c, "chrom") {
+					return // verrou tenu par un vrai Chrome vivant
+				}
+			}
+		}
+	}
+	for _, n := range []string{"SingletonLock", "SingletonCookie", "SingletonSocket"} {
+		_ = os.Remove(filepath.Join(dir, n))
+	}
+}
+
 // cdpTarget représente une entrée de la liste JSON exposée par le port de
 // debug HTTP de Chrome (voir chromeDebugTargets).
 type cdpTarget struct {
-	ID                   string `json:"id"`
-	Type                 string `json:"type"`
-	WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
+	ID   string `json:"targetId"`
+	Type string `json:"type"`
 }
 
 // fetchWithChromeCDP pilote Chrome via le protocole DevTools (CDP, en
@@ -150,11 +240,6 @@ type cdpTarget struct {
 // est, de la même façon, sans dépendance externe au-delà de la bibliothèque
 // standard).
 func fetchWithChromeCDP(ctx context.Context, bin, target string, maxMediaBytes int, proxyAddr string) (browserFetchResult, error) {
-	port, err := freeLocalPort()
-	if err != nil {
-		return browserFetchResult{}, fmt.Errorf("recherche d'un port libre pour le debug Chrome: %w", err)
-	}
-
 	// --user-data-dir dédié et jetable : requis pour que --remote-debugging-port
 	// fonctionne de façon fiable (Chrome le refuse silencieusement avec le
 	// profil par défaut dans certaines versions récentes, pour des raisons de
@@ -174,6 +259,7 @@ func fetchWithChromeCDP(ctx context.Context, bin, target string, maxMediaBytes i
 	}
 	chromeProfileMu.Lock()
 	defer chromeProfileMu.Unlock()
+	clearStaleChromeLock(userDataDir)
 
 	cmd := exec.CommandContext(ctx, bin,
 		"--headless=new",
@@ -181,7 +267,10 @@ func fetchWithChromeCDP(ctx context.Context, bin, target string, maxMediaBytes i
 		"--disable-dev-shm-usage",
 		// navigator.webdriver = false (au lieu de true en mode automatisé).
 		"--disable-blink-features=AutomationControlled",
-		fmt.Sprintf("--remote-debugging-port=%d", port),
+		// Canal de debug par tube (fd 3/4 hérités), JAMAIS par port TCP : un
+		// port 127.0.0.1 sans authentification serait pilotable par tout
+		// processus local (dont le compte sandbox).
+		"--remote-debugging-pipe",
 		// Tout le trafic via le proxy de filtrage SSRF (voir ssrfProxy).
 		// "<-loopback>" retire l'exception implicite de Chrome pour
 		// localhost/127.0.0.1/::1 : sans lui, une redirection vers le
@@ -204,32 +293,33 @@ func fetchWithChromeCDP(ctx context.Context, bin, target string, maxMediaBytes i
 	// s'accumuler dans /tmp à chaque appel. Tuer le groupe entier plutôt que
 	// le seul PID de tête évite ça.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	toChromeR, toChromeW, err := os.Pipe()
+	if err != nil {
+		return browserFetchResult{}, fmt.Errorf("tube de debug Chrome: %w", err)
+	}
+	fromChromeR, fromChromeW, err := os.Pipe()
+	if err != nil {
+		toChromeR.Close()
+		toChromeW.Close()
+		return browserFetchResult{}, fmt.Errorf("tube de debug Chrome: %w", err)
+	}
+	cmd.ExtraFiles = []*os.File{toChromeR, fromChromeW} // fd 3 (lu par Chrome), fd 4 (écrit par Chrome)
+	pipe := &pipeTransport{w: toChromeW, r: fromChromeR, br: bufio.NewReaderSize(fromChromeR, 64<<10)}
+	defer pipe.Close()
 	if err := cmd.Start(); err != nil {
+		toChromeR.Close()
+		fromChromeW.Close()
 		return browserFetchResult{}, fmt.Errorf("démarrage de %s: %w (le sandbox Chrome est actif : il requiert les user namespaces et un utilisateur non-root ; lancer le bot sous le compte « llm » ou dans un conteneur autorisant les user namespaces)", bin, err)
 	}
+	// Côté Chrome seulement : le processus en détient sa propre copie.
+	toChromeR.Close()
+	fromChromeW.Close()
 	defer func() {
 		if cmd.Process != nil {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 		_ = cmd.Wait()
 	}()
-
-	httpClient := &http.Client{}
-	base := fmt.Sprintf("http://127.0.0.1:%d", port)
-	if err := waitForChromeDebugPort(ctx, httpClient, base); err != nil {
-		return browserFetchResult{}, fmt.Errorf("port de debug Chrome (%s) indisponible: %w (si Chrome a quitté au démarrage : son sandbox est actif et requiert les user namespaces et un utilisateur non-root ; lancer le bot sous le compte « llm » ou dans un conteneur les autorisant)", base, err)
-	}
-
-	targetID, wsURL, err := chromePageTarget(ctx, httpClient, base)
-	if err != nil {
-		return browserFetchResult{}, err
-	}
-
-	ws, err := dialWebSocket(ctx, wsURL)
-	if err != nil {
-		return browserFetchResult{}, fmt.Errorf("connexion WebSocket à Chrome (%s): %w", wsURL, err)
-	}
-	defer ws.Close()
 
 	// Budget large pour couvrir à la fois le chargement réseau et le rendu
 	// JS différé (voir plus bas) — browserRenderBudget seul suffit pour le
@@ -238,45 +328,72 @@ func fetchWithChromeCDP(ctx context.Context, bin, target string, maxMediaBytes i
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
-	if err := ws.conn.SetDeadline(deadline); err != nil {
+	if err := pipe.setDeadline(deadline); err != nil {
 		return browserFetchResult{}, err
 	}
+	// Interrompt les lectures bloquantes à l'annulation du contexte.
+	stop := context.AfterFunc(ctx, func() { _ = pipe.setDeadline(time.Now()) })
+	defer stop()
 
-	sess := newCDPSession(ws)
-	if err := overrideHeadlessUserAgent(ctx, httpClient, base, sess); err != nil {
+	browser := newCDPSession(pipe)
+	uaParams, err := headlessUserAgentParams(browser)
+	if err != nil {
 		return browserFetchResult{}, err
+	}
+	targetID, err := chromePageTargetCDP(browser)
+	if err != nil {
+		return browserFetchResult{}, err
+	}
+	raw, err := browser.call("Target.attachToTarget", map[string]any{"targetId": targetID, "flatten": true}, func(cdpMessage) {})
+	if err != nil {
+		return browserFetchResult{}, fmt.Errorf("attache à la page: %w", err)
+	}
+	var att struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(raw, &att); err != nil || att.SessionID == "" {
+		return browserFetchResult{}, fmt.Errorf("réponse Target.attachToTarget invalide")
+	}
+	sess := newCDPSession(pipe)
+	sess.sessionID = att.SessionID
+	sess.nextID = browser.nextID
+	if uaParams != nil {
+		if _, err := sess.call("Emulation.setUserAgentOverride", uaParams, func(cdpMessage) {}); err != nil {
+			return browserFetchResult{}, fmt.Errorf("Emulation.setUserAgentOverride: %w", err)
+		}
 	}
 	return driveChromeNavigation(sess, targetID, target, maxMediaBytes)
 }
 
-// overrideHeadlessUserAgent remplace le user-agent "HeadlessChrome/<v>" que
+// overrideHeadlessUserAgentPipe remplace le user-agent "HeadlessChrome/<v>" que
 // Chrome headless annonce par défaut par celui du même Chrome avec interface,
 // plateforme Linux comprise (Client Hints sec-ch-ua* inclus) — dérivé de la
-// version réellement lancée plutôt que codé en dur : un UA figé (ex: Windows,
-// version 131) incohérent avec le navigateur et la machine réels se détecte.
-func overrideHeadlessUserAgent(ctx context.Context, client *http.Client, base string, sess *cdpSession) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/json/version", nil)
+// version réellement lancée (Browser.getVersion) plutôt que codé en dur : un
+// UA figé incohérent avec le navigateur et la machine réels se détecte.
+// Émulation appliquée au niveau navigateur (s'applique aux pages créées ensuite
+// comme à la page déjà ouverte via Emulation sur la session de la page : voir
+// applyUserAgent).
+func headlessUserAgentParams(browser *cdpSession) (map[string]any, error) {
+	raw, err := browser.call("Browser.getVersion", map[string]any{}, func(cdpMessage) {})
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("version de Chrome: %w", err)
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("version de Chrome: %w", err)
-	}
-	defer resp.Body.Close()
 	var v struct {
-		Browser string `json:"Browser"` // "HeadlessChrome/131.0.6778.33"
+		Product string `json:"product"` // "HeadlessChrome/131.0.6778.33"
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&v); err != nil {
-		return fmt.Errorf("réponse /json/version invalide: %w", err)
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, fmt.Errorf("réponse Browser.getVersion invalide: %w", err)
 	}
-	_, full, _ := strings.Cut(v.Browser, "/")
+	_, full, _ := strings.Cut(v.Product, "/")
 	major, _, _ := strings.Cut(full, ".")
 	if major == "" {
-		return nil // version illisible : UA par défaut plutôt qu'un échec
+		return nil, nil // version illisible : UA par défaut plutôt qu'un échec
 	}
+	return userAgentParams(full, major), nil
+}
 
-	_, err = sess.call("Emulation.setUserAgentOverride", map[string]any{
+func userAgentParams(full, major string) map[string]any {
+	return map[string]any{
 		"userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + full + " Safari/537.36",
 		"platform":  "Linux x86_64",
 		"userAgentMetadata": map[string]any{
@@ -292,64 +409,34 @@ func overrideHeadlessUserAgent(ctx context.Context, client *http.Client, base st
 			"model":           "",
 			"mobile":          false,
 		},
-	}, func(cdpMessage) {})
-	if err != nil {
-		return fmt.Errorf("Emulation.setUserAgentOverride: %w", err)
-	}
-	return nil
-}
-
-// waitForChromeDebugPort patiente jusqu'à ce que le port de debug distant de
-// Chrome réponde sur son endpoint /json/version (démarrage du processus, pas
-// instantané), ou que ctx expire — même logique que waitForGeckodriver.
-func waitForChromeDebugPort(ctx context.Context, client *http.Client, base string) error {
-	for {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/json/version", nil)
-		if err == nil {
-			resp, err := client.Do(req)
-			if err == nil {
-				resp.Body.Close()
-				return nil
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
 	}
 }
 
-// chromePageTarget retourne l'id et l'URL WebSocket de l'unique cible de
-// type "page" listée par le port de debug de Chrome — la page "about:blank"
-// avec laquelle il a été lancé (voir fetchWithChromeCDP). Les autres entrées
-// que Chrome liste par défaut (service workers, popups internes
-// chrome://...) sont d'un autre type, jamais "page" : aucune ambiguïté
-// attendue (vérifié empiriquement).
-func chromePageTarget(ctx context.Context, client *http.Client, base string) (id, wsURL string, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/json/list", nil)
+// chromePageTargetCDP retourne l'id de l'unique cible de type "page" connue
+// de Chrome — la page "about:blank" avec laquelle il a été lancé. Les autres
+// cibles (service workers, popups internes chrome://...) ne sont jamais de
+// type "page".
+func chromePageTargetCDP(browser *cdpSession) (string, error) {
+	raw, err := browser.call("Target.getTargets", map[string]any{}, func(cdpMessage) {})
 	if err != nil {
-		return "", "", err
+		return "", fmt.Errorf("liste des cibles Chrome: %w", err)
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", "", fmt.Errorf("liste des cibles Chrome: %w", err)
+	var res struct {
+		TargetInfos []cdpTarget `json:"targetInfos"`
 	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", "", err
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return "", fmt.Errorf("réponse de liste des cibles Chrome invalide: %w", err)
 	}
-	var targets []cdpTarget
-	if err := json.Unmarshal(data, &targets); err != nil {
-		return "", "", fmt.Errorf("réponse de liste des cibles Chrome invalide: %w", err)
-	}
+	return pickPageTarget(res.TargetInfos)
+}
+
+func pickPageTarget(targets []cdpTarget) (string, error) {
 	for _, t := range targets {
 		if t.Type == "page" {
-			return t.ID, t.WebSocketDebuggerURL, nil
+			return t.ID, nil
 		}
 	}
-	return "", "", fmt.Errorf("aucune cible de type \"page\" trouvée parmi %d cible(s)", len(targets))
+	return "", fmt.Errorf("aucune cible de type \"page\" trouvée parmi %d cible(s)", len(targets))
 }
 
 // driveChromeNavigation navigue vers target dans la page identifiée par

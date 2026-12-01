@@ -46,6 +46,7 @@ func (t *RequestDirectoryAccessTool) Call(ctx context.Context, argsJSON string) 
 	if args.Directory == "" {
 		return "", fmt.Errorf(`paramètre "directory" requis`)
 	}
+	args.Directory = cleanModelPath(args.Directory)
 	if err := requireAbsolutePath("directory", args.Directory); err != nil {
 		return "", err
 	}

@@ -29,6 +29,17 @@ func ensureGroupTraverse(path string) error {
 	if err != nil {
 		return fmt.Errorf("chmod +a: %s: %w", strings.TrimSpace(string(out)), err)
 	}
+	recordTraversal(path)
+	warnHomeExposure(path)
+	return nil
+}
+
+// removeGroupTraverse retire l'ACE ajoutée par ensureGroupTraverse.
+func removeGroupTraverse(path string) error {
+	out, err := exec.Command("chmod", "-a", "group:"+Group+" allow search", path).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("chmod -a: %s: %w", strings.TrimSpace(string(out)), err)
+	}
 	return nil
 }
 

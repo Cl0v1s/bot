@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"bot/internal/llm"
+	"bot/internal/ontology"
 	"bot/internal/skills"
 )
 
@@ -59,7 +60,7 @@ func relevantSkills(list []skills.Skill, request string, history []llm.Message) 
 		if !hit {
 			n := 0
 			for w := range stems(sk.Description) {
-				if req[w] {
+				if stemIn(req, w) {
 					n++
 				}
 			}
@@ -70,6 +71,55 @@ func relevantSkills(list []skills.Skill, request string, history []llm.Message) 
 		}
 	}
 	return out
+}
+
+// stemIn : w figure dans req, à une faute de frappe près (lettre en trop,
+// manquante, substituée ou deux lettres adjacentes permutées : « rehcerche »
+// pour « recherche ») pour les racines de 5 lettres.
+func stemIn(req map[string]bool, w string) bool {
+	if req[w] {
+		return true
+	}
+	a := []rune(w)
+	if len(a) < 5 {
+		return false
+	}
+	for r := range req {
+		if typoClose(a, []rune(r)) {
+			return true
+		}
+	}
+	return false
+}
+
+func typoClose(a, b []rune) bool {
+	if len(a) == len(b) {
+		d := -1
+		n := 0
+		for i := range a {
+			if a[i] != b[i] {
+				n++
+				if d < 0 {
+					d = i
+				}
+			}
+		}
+		if n == 1 {
+			return true
+		}
+		return n == 2 && d+1 < len(a) && a[d] == b[d+1] && a[d+1] == b[d]
+	}
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	if len(b)-len(a) != 1 {
+		return false
+	}
+	i := 0
+	for i < len(a) && a[i] == b[i] {
+		i++
+	}
+	return string(a[i:]) == string(b[i+1:])
 }
 
 // skillAlreadyRead : la skill a déjà été lue dans l'historique courant.
@@ -88,7 +138,7 @@ func skillAlreadyRead(sk skills.Skill, history []llm.Message) bool {
 func lastUserMessage(history []llm.Message) string {
 	for i := len(history) - 1; i >= 0; i-- {
 		if history[i].Role == "user" {
-			return history[i].Content
+			return ontology.StripRecall(history[i].Content)
 		}
 	}
 	return ""
@@ -158,6 +208,47 @@ func commandNotFoundHint(list []skills.Skill) string {
 	if len(list) > 0 {
 		b.WriteString("\n")
 		b.WriteString(skills.Summary(list))
+	}
+	return b.String()
+}
+
+// announcedUnreadSkills : skills non encore lues dont le nom est cité dans
+// la réflexion du modèle (note) alors que rien dans l'historique (lot
+// d'appels courant inclus, déjà ajouté) ne lit leur fichier. Le modèle a
+// annoncé « j'utilise la skill X » mais enchaîne sur un outil sans rapport :
+// une skill n'est pas un outil, elle ne s'applique qu'une fois lue.
+func announcedUnreadSkills(list []skills.Skill, note string, history []llm.Message) []skills.Skill {
+	l := strings.ToLower(note)
+	if l == "" {
+		return nil
+	}
+	var out []skills.Skill
+	for _, sk := range list {
+		name := strings.ToLower(sk.Name)
+		if name == "" || skillAlreadyRead(sk, history) {
+			continue
+		}
+		if strings.Contains(l, name) || strings.Contains(l, strings.ReplaceAll(name, "-", "_")) {
+			out = append(out, sk)
+		}
+	}
+	return out
+}
+
+// skillAnnouncedNudge : résultat renvoyé à la place de l'exécution d'un lot
+// d'appels quand le modèle a annoncé une skill sans la lire.
+func skillAnnouncedNudge(list []skills.Skill) string {
+	var b strings.Builder
+	b.WriteString("[harnais] appel non exécuté : tu as annoncé utiliser ")
+	for i, s := range list {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(s.Name)
+	}
+	b.WriteString(" mais ton appel d'outil n'a aucun rapport. Une skill n'est pas un outil : lis d'abord son fichier avec read_file, puis suis ses instructions.")
+	for _, s := range list {
+		b.WriteString("\n- " + s.Name + " [" + s.Path + "]")
 	}
 	return b.String()
 }

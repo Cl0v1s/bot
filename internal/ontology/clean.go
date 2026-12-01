@@ -350,7 +350,7 @@ func plan(snap *snapshot, opts CleanOptions, now time.Time) (CleanReport, []edge
 	// Orphelins périmés.
 	if opts.OrphanMaxAge > 0 {
 		for _, n := range snap.nodes {
-			if dropped[n.ID] || n.degree > 0 || n.mentions > 1 || n.lastSeen.IsZero() {
+			if dropped[n.ID] || n.degree > 0 || n.mentions > 1 || n.lastSeen.IsZero() || len(notesOf(n.props)) > 0 {
 				continue
 			}
 			if now.Sub(n.lastSeen) > opts.OrphanMaxAge {
@@ -651,6 +651,9 @@ func (s *Store) merge(ctx context.Context, keepID, dropID int64) error {
 	}
 	addAlias(drop.Name)
 	props["aliases"] = list
+	if notes := mergeNotes(notesOf(props), notesOf(dprops)); len(notes) > 0 {
+		props["notes"] = notes
+	}
 	keep.Properties = props
 
 	have := map[string]bool{}

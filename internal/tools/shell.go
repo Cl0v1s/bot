@@ -257,8 +257,12 @@ func (t *ShellTool) Call(ctx context.Context, argsJSON string) (string, error) {
 		}
 		// Liste blanche : comparaison exacte de la chaîne complète, voir
 		// CommandWhitelist. Suffit à elle seule, même sans ConfirmRealUser.
-		if !t.Whitelist.Contains(args.Command) {
+		listed, staleReason := t.Whitelist.Check(args.Command, workDir)
+		if !listed {
 			if t.ConfirmRealUser == nil {
+				if staleReason != "" {
+					return "", fmt.Errorf(`"as_real_user" refusé : la commande est en liste blanche mais %s (aucun humain pour confirmer dans cette session) — commande non exécutée`, staleReason)
+				}
 				return "", fmt.Errorf(`"as_real_user" demandé mais indisponible pour cette commande : elle n'est pas en liste blanche, et sa confirmation nécessite qu'un shell interactif soit accessible pour qu'un humain confirme, ce qui n'est pas le cas dans cette session (ex: mode mail) — commande non exécutée`)
 			}
 			granted, err := t.ConfirmRealUser(ctx, args.Command, args.AsRealUserWindow, args.WhiteList)
@@ -269,7 +273,7 @@ func (t *ShellTool) Call(ctx context.Context, argsJSON string) (string, error) {
 				return "", fmt.Errorf("exécution sous l'identité réelle refusée par l'utilisateur — commande non exécutée")
 			}
 			if args.WhiteList {
-				if err := t.Whitelist.Add(args.Command); err != nil {
+				if err := t.Whitelist.Add(args.Command, workDir); err != nil {
 					log.Printf("run_shell: échec de l'enregistrement de la liste blanche: %v", err)
 				}
 			}

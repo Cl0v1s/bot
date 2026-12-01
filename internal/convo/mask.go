@@ -10,7 +10,7 @@ const (
 	// anciens résultats d'outils sont masqués — volontairement bien en
 	// dessous de CompactAt : masquer est gratuit (aucun appel LLM) et
 	// retarde, voire évite, une compaction coûteuse et avec perte.
-	DefaultMaskAt = 0.5
+	DefaultMaskAt = 0.7
 	// DefaultKeepToolResults : nombre de résultats d'outils les plus récents
 	// toujours conservés intégralement.
 	DefaultKeepToolResults = 4

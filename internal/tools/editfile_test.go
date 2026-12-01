@@ -110,3 +110,48 @@ func TestEditFileRefusesUnauthorizedDirAndBinary(t *testing.T) {
 		t.Fatalf("erreur = %v", err)
 	}
 }
+
+func TestEditFilePathWithSpaces(t *testing.T) {
+	withSandboxReady(t, false)
+	dir := filepath.Join(t.TempDir(), "mon dossier")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	perms := NewDirPermissions(nil)
+	perms.AlwaysAllow(dir)
+	path := filepath.Join(dir, "mon fichier  perso.txt")
+	if err := os.WriteFile(path, []byte("a b\nc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tool := &EditFileTool{Perms: perms}
+	if _, err := callEditFile(t, tool, map[string]any{"path": path, "old_string": "a b", "new_string": "x y"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readBack(t, path); got != "x y\nc\n" {
+		t.Fatalf("contenu inattendu: %q", got)
+	}
+	if _, err := callEditFile(t, tool, map[string]any{"path": path, "new_string": "fin\n", "append": true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEditFileToleratesShellEscapedAndQuotedPath(t *testing.T) {
+	tool, _ := newEditableFile(t, "")
+	dir := t.TempDir()
+	tool.Perms.AlwaysAllow(dir)
+	path := filepath.Join(dir, "mon fichier.txt")
+	if err := os.WriteFile(path, []byte("a b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{strings.ReplaceAll(path, " ", `\ `), `"` + path + `"`} {
+		if _, err := callEditFile(t, tool, map[string]any{"path": p, "old_string": "a b", "new_string": "a b"}); err != nil && !strings.Contains(err.Error(), "identiques") {
+			t.Fatalf("%q: %v", p, err)
+		}
+	}
+	if _, err := callEditFile(t, tool, map[string]any{"path": strings.ReplaceAll(path, " ", `\ `), "old_string": "a b", "new_string": "c"}); err != nil {
+		t.Fatal(err)
+	}
+	if readBack(t, path) != "c" {
+		t.Fatal("non modifié")
+	}
+}
