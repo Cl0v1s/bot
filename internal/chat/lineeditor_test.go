@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bot/internal/ontology"
 	"bytes"
 	"os"
 	"testing"
@@ -29,7 +30,7 @@ func TestReadLinePasteMultiline(t *testing.T) {
 	if !ok {
 		t.Fatal("ReadLine: ok=false")
 	}
-	if want := "voici ligne 1\nligne 2\nligne 3 fin"; line != want {
+	if want := "voici " + ontology.PasteStart + "ligne 1\nligne 2\nligne 3" + ontology.PasteEnd + " fin"; line != want {
 		t.Fatalf("line = %q, want %q", line, want)
 	}
 	if got := e.history[0]; got != "voici [Contenu collé #1 +2 lignes] fin" {

@@ -614,7 +614,11 @@ func (s *Store) merge(ctx context.Context, keepID, dropID int64) error {
 			continue // supprimé avec drop
 		}
 		existing[k] = true
-		if err := tx.CreateEdge(ctx, &graph.Edge{SourceID: k.src, TargetID: k.dst, Type: k.typ}); err != nil {
+		var eprops map[string]any // conserve la confiance de la relation
+		if old, err := tx.GetEdge(ctx, r.id); err == nil {
+			eprops = old.Properties
+		}
+		if err := tx.CreateEdge(ctx, &graph.Edge{SourceID: k.src, TargetID: k.dst, Type: k.typ, Properties: eprops}); err != nil {
 			return fail(err)
 		}
 	}

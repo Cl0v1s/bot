@@ -37,14 +37,45 @@ const (
 // cas d'erreur de lecture, jamais bloquante), retourne text inchangé. Un
 // Store nil est accepté.
 func (s *Store) Annotate(ctx context.Context, text string) string {
+	out, _ := s.AnnotateNames(ctx, text)
+	return out
+}
+
+// AnnotateNames est Annotate, et retourne en plus les noms des concepts
+// récupérés dans l'ontologie (nil si rien n'a été ajouté).
+func (s *Store) AnnotateNames(ctx context.Context, text string) (string, []string) {
+	clean := strings.NewReplacer(PasteStart, "", PasteEnd, "").Replace(text)
 	if s == nil {
-		return text
+		return clean, nil
 	}
-	block, err := s.Recall(ctx, text)
+	block, names, err := s.recall(ctx, text)
 	if err != nil || block == "" {
-		return text
+		return clean, nil
 	}
-	return text + "\n\n" + block
+	return clean + "\n\n" + block, names
+}
+
+// PasteStart / PasteEnd délimitent (caractères d'usage privé, invisibles
+// pour l'utilisateur) un contenu collé de plus de 2 lignes : Recall l'ignore
+// pour le NER/POS. Annotate les retire du message final.
+const (
+	PasteStart = "\uE000"
+	PasteEnd   = "\uE001"
+)
+
+// stripPasted retire de text les contenus collés balisés.
+func stripPasted(text string) string {
+	for {
+		i := strings.Index(text, PasteStart)
+		if i < 0 {
+			return strings.ReplaceAll(text, PasteEnd, "")
+		}
+		j := strings.Index(text[i:], PasteEnd)
+		if j < 0 {
+			return text[:i]
+		}
+		text = text[:i] + " " + text[i+j+len(PasteEnd):]
+	}
 }
 
 // StripRecall retire de text le bloc ajouté par Annotate, pour retrouver ce
@@ -89,13 +120,19 @@ type conceptRow struct {
 
 // Recall construit le bloc « mémoire » pour text ("" si rien de reconnu).
 func (s *Store) Recall(ctx context.Context, text string) (string, error) {
-	text = StripRecall(text)
+	block, _, err := s.recall(ctx, text)
+	return block, err
+}
+
+// recall est Recall, avec le nombre de concepts retenus.
+func (s *Store) recall(ctx context.Context, text string) (string, []string, error) {
+	text = stripPasted(StripRecall(text))
 	if r := []rune(text); len(r) > maxRecallInput {
 		text = string(r[:maxRecallInput])
 	}
 	terms := s.keyTerms(ctx, text)
 	if len(terms) == 0 {
-		return "", nil
+		return "", nil, nil
 	}
 	keyToks := map[string]bool{}
 	for _, t := range terms {
@@ -117,7 +154,7 @@ func (s *Store) Recall(ctx context.Context, text string) (string, error) {
 		return nil
 	})
 	if err != nil || len(rows) == 0 {
-		return "", err
+		return "", nil, err
 	}
 
 	// Les noms les plus longs (donc les plus précis), puis les plus
@@ -151,7 +188,7 @@ func (s *Store) Recall(ctx context.Context, text string) (string, error) {
 	for _, r := range picked {
 		info, err := s.node(ctx, cache, r.id)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		names = append(names, info.name)
 		line := "- " + info.title()
@@ -163,8 +200,16 @@ func (s *Store) Recall(ctx context.Context, text string) (string, error) {
 		}
 		edges, err := s.edgesOf(ctx, r.id, "")
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
+		// Une relation infirmée n'est pas un fait : on ne la rappelle pas.
+		live := edges[:0]
+		for _, e := range edges {
+			if e.confidence > 0 {
+				live = append(live, e)
+			}
+		}
+		edges = live
 		for i, e := range edges {
 			if i == maxRecallRelations {
 				line += fmt.Sprintf("\n    (+%d autres liens)", len(edges)-i)
@@ -176,9 +221,9 @@ func (s *Store) Recall(ctx context.Context, text string) (string, error) {
 			}
 			oi, err := s.node(ctx, cache, other)
 			if err != nil {
-				return "", err
+				return "", nil, err
 			}
-			line += fmt.Sprintf("\n    %s %s", arrow, oi.title())
+			line += fmt.Sprintf("\n    %s %s%s", arrow, oi.title(), confidenceSuffix(e.confidence))
 		}
 		body = append(body, line)
 	}
@@ -187,7 +232,7 @@ func (s *Store) Recall(ctx context.Context, text string) (string, error) {
 	if r := []rune(content); len(r) > maxRecallChars {
 		content = string(r[:maxRecallChars]) + "\n[... tronqué ...]"
 	}
-	return fmt.Sprintf("%s\n%s\n%s\n%s", RecallStart, fmt.Sprintf(recallIntro, strings.Join(names, ", ")), content, RecallEnd), nil
+	return fmt.Sprintf("%s\n%s\n%s\n%s", RecallStart, fmt.Sprintf(recallIntro, strings.Join(names, ", ")), content, RecallEnd), names, nil
 }
 
 func hasKeyToken(toks []string, key map[string]bool) bool {

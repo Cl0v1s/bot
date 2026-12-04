@@ -425,7 +425,10 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			}
 		}
 		if toolsCfg.Ontology != nil {
-			toolList = append(toolList, &tools.QueryOntologyTool{Store: toolsCfg.Ontology}, &tools.AddNoteTool{Store: toolsCfg.Ontology})
+			toolList = append(toolList, &tools.QueryOntologyTool{Store: toolsCfg.Ontology}, &tools.AddNoteTool{Store: toolsCfg.Ontology}, &tools.AddConceptTool{Store: toolsCfg.Ontology},
+				&tools.UpdateConceptTool{Store: toolsCfg.Ontology}, &tools.DeleteConceptTool{Store: toolsCfg.Ontology},
+				&tools.UpdateRelationTool{Store: toolsCfg.Ontology}, &tools.DeleteRelationTool{Store: toolsCfg.Ontology},
+				tools.NewConfirmRelationTool(toolsCfg.Ontology), tools.NewInfirmRelationTool(toolsCfg.Ontology))
 		}
 		mcpTools, mcpStatus, closeMCP := tools.LoadMCPToolsStatus(ctx, toolsCfg.MCPConfigFile, func(m string) {
 			fmt.Fprintln(out, color(ansiYellow, "[avertissement: "+m+"]"))
@@ -608,7 +611,11 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 
 			// Concepts clés de la demande retrouvés dans l'ontologie, ajoutés
 			// comme « mémoire » (voir ontology.Store.Annotate).
-			conv.AddUser(toolsCfg.Ontology.Annotate(reqCtx, line))
+			annotated, recalled := toolsCfg.Ontology.AnnotateNames(reqCtx, line)
+			conv.AddUser(annotated)
+			if toolsCfg.Ontology != nil {
+				fmt.Fprintln(out, color(ansiGray, "["+strings.Join(recalled, ", ")+"]"))
+			}
 
 			// thinking : indicateur affiché dès l'envoi de la requête au
 			// modèle, effacé dès la toute première sortie produite (premier

@@ -10,9 +10,11 @@ package ontology
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -384,9 +386,12 @@ func (s *Store) Apply(ctx context.Context, ext Extraction) (Stats, error) {
 			return st, err
 		}
 		if exists {
+			if err := s.refreshEdge(ctx, src, dst, typ, time.Now()); err != nil {
+				return st, err
+			}
 			continue
 		}
-		if err := s.g.CreateEdge(ctx, &graph.Edge{SourceID: src, TargetID: dst, Type: typ}); err != nil {
+		if err := s.g.CreateEdge(ctx, &graph.Edge{SourceID: src, TargetID: dst, Type: typ, Properties: newRelationProps(time.Now())}); err != nil {
 			return st, err
 		}
 		st.NewRelations++
@@ -416,19 +421,22 @@ func (s *Store) Apply(ctx context.Context, ext Extraction) (Stats, error) {
 type edgeRow struct {
 	source, target int64
 	typ            string
+	confidence     float64 // voir relationConfidence
 }
 
 func (s *Store) edgesOf(ctx context.Context, id int64, relation string) ([]edgeRow, error) {
 	var out []edgeRow
-	sql := `SELECT source_id, target_id, type FROM edges WHERE (source_id = ?1 OR target_id = ?1)`
+	sql := `SELECT source_id, target_id, type, properties, created_at FROM edges WHERE (source_id = ?1 OR target_id = ?1)`
 	args := []any{id}
 	if relation != "" {
 		sql += ` AND type = ?2`
 		args = append(args, relation)
 	}
 	sql += ` ORDER BY type, id`
+	now := time.Now()
 	err := s.query(ctx, sql, args, func(st *sqlite.Stmt) error {
-		out = append(out, edgeRow{source: st.ColumnInt64(0), target: st.ColumnInt64(1), typ: st.ColumnText(2)})
+		out = append(out, edgeRow{source: st.ColumnInt64(0), target: st.ColumnInt64(1), typ: st.ColumnText(2),
+			confidence: relationConfidence(parseProps(st.ColumnText(3)), st.ColumnText(4), now)})
 		return nil
 	})
 	return out, err
@@ -498,8 +506,42 @@ const (
 	maxOutputLines  = 120
 )
 
+// matchConcepts retourne les ids des concepts (au plus maxQueryMatches) dont
+// le nom ou un alias correspond à query, une expression régulière (syntaxe
+// RE2, insensible à la casse, non ancrée : un simple fragment de nom
+// convient). Une expression invalide est cherchée telle quelle, comme texte.
+func (s *Store) matchConcepts(ctx context.Context, query string) ([]int64, error) {
+	query = truncateRunes(strings.TrimSpace(query), 200)
+	re, err := regexp.Compile("(?i)" + query)
+	if err != nil {
+		re = regexp.MustCompile("(?i)" + regexp.QuoteMeta(query))
+	}
+	var ids []int64
+	err = s.query(ctx, `SELECT id, name, COALESCE(json_extract(properties, '$.aliases'), '[]') FROM nodes ORDER BY id`, nil, func(st *sqlite.Stmt) error {
+		if len(ids) >= maxQueryMatches {
+			return nil
+		}
+		ok := re.MatchString(st.ColumnText(1))
+		if !ok {
+			var aliases []string
+			_ = json.Unmarshal([]byte(st.ColumnText(2)), &aliases)
+			for _, a := range aliases {
+				if re.MatchString(a) {
+					ok = true
+					break
+				}
+			}
+		}
+		if ok {
+			ids = append(ids, st.ColumnInt64(0))
+		}
+		return nil
+	})
+	return ids, err
+}
+
 // Describe répond à une requête du modèle : les concepts dont le nom
-// contient query (insensible à la casse), leur description et leurs liens,
+// (ou un alias) correspond à l'expression régulière query (insensible à la casse), leur description et leurs liens,
 // puis, jusqu'à depth sauts, ceux de leurs voisins. relation (optionnel)
 // restreint les liens affichés à ce type. query vide : aperçu global (types
 // de relations, concepts les plus connectés).
@@ -524,13 +566,12 @@ func (s *Store) Describe(ctx context.Context, query string, depth int, relation 
 		return s.overview(ctx, nodes, edges)
 	}
 
-	pattern := "%" + strings.NewReplacer("%", "", "_", "").Replace(strings.ToLower(cleanName(query))) + "%"
-	res, err := s.g.Match(conceptLabel).WhereJSON("key", "LIKE", pattern).Limit(maxQueryMatches).Run(ctx)
+	matched, err := s.matchConcepts(ctx, query)
 	if err != nil {
 		return "", err
 	}
-	if res.Len() == 0 {
-		return fmt.Sprintf("Aucun concept ne correspond à %q (l'ontologie contient %d concepts, %d relations). Essaie un fragment plus court, ou un appel sans \"query\" pour un aperçu.", query, nodes, edges), nil
+	if len(matched) == 0 {
+		return fmt.Sprintf("Aucun concept ne correspond à %q (l'ontologie contient %d concepts, %d relations). Essaie un synonyme, un terme connexe, un fragment plus court, ou une alternative d'expressions (ex: \"api|rest|http\"), ou un appel sans \"query\" pour un aperçu.", query, nodes, edges), nil
 	}
 
 	var b strings.Builder
@@ -542,9 +583,9 @@ func (s *Store) Describe(ctx context.Context, query string, depth int, relation 
 		level int
 	}
 	var queue []item
-	for _, n := range res.Nodes() {
-		queue = append(queue, item{n.ID, 1})
-		visited[n.ID] = true
+	for _, id := range matched {
+		queue = append(queue, item{id, 1})
+		visited[id] = true
 	}
 	for len(queue) > 0 {
 		it := queue[0]
@@ -581,7 +622,7 @@ func (s *Store) Describe(ctx context.Context, query string, depth int, relation 
 			if err != nil {
 				return "", err
 			}
-			fmt.Fprintf(&b, "%s  %s %s\n", prefix, arrow, oi.title())
+			fmt.Fprintf(&b, "%s  %s %s%s\n", prefix, arrow, oi.title(), confidenceSuffix(e.confidence))
 			lines++
 			if it.level < depth && !visited[other] {
 				visited[other] = true

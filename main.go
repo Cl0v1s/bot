@@ -77,6 +77,16 @@ func main() {
 	if err := os.MkdirAll(cfg.ScratchpadDir(), 0o755); err != nil {
 		log.Fatalf("création du scratchpad %q: %v", cfg.ScratchpadDir(), err)
 	}
+	// Le bot démarre toujours dans son scratchpad : c'est son répertoire
+	// courant par défaut (run_shell, run_claude, chemins relatifs), annoncé
+	// au modèle par agent.AppendWorkingDirPrompt. Chemins rendus absolus
+	// avant le chdir pour ne pas casser les chemins relatifs de la config.
+	if abs, err := filepath.Abs(cfg.WorkspaceDir); err == nil {
+		cfg.WorkspaceDir = abs
+	}
+	if err := os.Chdir(cfg.ScratchpadDir()); err != nil {
+		log.Fatalf("cd vers le scratchpad %q: %v", cfg.ScratchpadDir(), err)
+	}
 	// Le dossier skills/ contient toujours d'office une skill expliquant
 	// comment en déclarer de nouvelles (voir skills.EnsureDefaults).
 	if err := skills.EnsureDefaults(cfg.SkillsDir()); err != nil {
@@ -322,7 +332,14 @@ func main() {
 				// contenu d'un mail étant non fiable, un expéditeur autorisé
 				// peut pousser le modèle à consigner une note persistante
 				// (voir le README, section Ontologie).
-				toolList = append(toolList, &tools.QueryOntologyTool{Store: ontoStore}, &tools.AddNoteTool{Store: ontoStore})
+				toolList = append(toolList, &tools.QueryOntologyTool{Store: ontoStore}, &tools.AddNoteTool{Store: ontoStore}, &tools.AddConceptTool{Store: ontoStore},
+					// Modification/suppression de concepts et relations, aussi
+					// à la demande de l'opérateur : mêmes réserves qu'add_note,
+					// et un expéditeur autorisé peut ici faire effacer des
+					// éléments de la mémoire.
+					&tools.UpdateConceptTool{Store: ontoStore}, &tools.DeleteConceptTool{Store: ontoStore},
+					&tools.UpdateRelationTool{Store: ontoStore}, &tools.DeleteRelationTool{Store: ontoStore},
+					tools.NewConfirmRelationTool(ontoStore), tools.NewInfirmRelationTool(ontoStore))
 			}
 
 			// run_shell en mode mail : jamais de repli silencieux vers une

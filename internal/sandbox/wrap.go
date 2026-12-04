@@ -60,7 +60,7 @@ func WrapCommand(ctx context.Context, shellCmd string, gitConfigPath string, hom
 
 // ShellQuote entoure s de guillemets simples pour un usage sûr dans un
 // script sh -c, en échappant les guillemets simples déjà présents (forme
-// standard 'x'\''y' pour un s contenant x'y).
+// standard 'x'\”y' pour un s contenant x'y).
 func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

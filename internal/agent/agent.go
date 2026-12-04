@@ -85,13 +85,13 @@ func AppendWorkingDirPrompt(conv *convo.Conversation, dir string) {
 	if dir == "" {
 		return
 	}
-	conv.SystemPrompt = strings.TrimSpace(conv.SystemPrompt + "\n\nRépertoire courant au lancement de la session : " + dir + " (répertoire de travail par défaut des commandes shell et de run_claude).")
+	conv.SystemPrompt = strings.TrimSpace(conv.SystemPrompt + "\n\nRépertoire courant au lancement de la session : " + dir + " (ton scratchpad : répertoire de travail par défaut des commandes shell et de run_claude ; les chemins relatifs y sont résolus).")
 }
 
 // OntologyPrompt explique au modèle qu'il dispose d'une base de
 // connaissances (voir internal/ontology) à consulter pendant sa réflexion.
 // Ajouté, comme ToolUsagePrompt, seulement quand le tool est proposé.
-const OntologyPrompt = `Tu disposes d'une base de connaissances (ontologie) : un graphe de concepts (personnes, projets, outils, méthodes, préférences...) et de liens entre eux, extrait automatiquement de tes conversations passées. Pendant ta réflexion, quand la demande mentionne ou suppose un élément du contexte de l'utilisateur (un projet, une équipe, un outil, une personne, un terme de son domaine), interroge-la avec query_ontology AVANT de répondre ou de poser une question dont la réponse s'y trouve peut-être : c'est plus rapide que de relire l'historique. Chaque appel ne porte que sur UN concept : si la demande en implique plusieurs (ex: « LLM » et « knowledge graph »), fais un appel query_ontology distinct par concept, avec un seul nom court (« LLM », puis « knowledge graph »), jamais plusieurs termes dans la même requête, qui ne correspondrait à aucun nom. Une absence de résultat ne prouve rien (la base est incomplète) ; en cas de doute entre la base et ce que l'utilisateur vient de dire, c'est l'utilisateur qui a raison.`
+const OntologyPrompt = `Tu disposes d'une base de connaissances (ontologie) : un graphe de concepts (personnes, projets, outils, méthodes, préférences...) et de liens entre eux, extrait automatiquement de tes conversations passées. Pendant ta réflexion, quand la demande mentionne ou suppose un élément du contexte de l'utilisateur (un projet, une équipe, un outil, une personne, un terme de son domaine), interroge-la avec query_ontology AVANT de répondre ou de poser une question dont la réponse s'y trouve peut-être : c'est plus rapide que de relire l'historique. "query" est une expression régulière (insensible à la casse) : ne te limite pas au mot exact de l'utilisateur, cherche aussi ses synonymes, abréviations, traductions et termes connexes en les combinant par des alternatives (ex: « LLM|langage model|modèle de langage », « mail|courriel »), et relance avec d'autres termes si le résultat est vide ou maigre ; suis aussi les liens du résultat (depth) vers les concepts voisins. Une absence de résultat ne prouve rien (la base est incomplète) ; en cas de doute entre la base et ce que l'utilisateur vient de dire, c'est l'utilisateur qui a raison.`
 
 // AppendOntologyPrompt ajoute OntologyPrompt au system prompt de conv. À
 // appeler une fois, quand le registre contient query_ontology.

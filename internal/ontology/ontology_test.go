@@ -171,3 +171,24 @@ func TestTranscriptSkipsToolsAndSystem(t *testing.T) {
 		t.Errorf("transcript = %q", got)
 	}
 }
+
+func TestDescribeRegex(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+	if _, err := s.Apply(ctx, Extraction{Relations: []Relation{
+		{Source: "Courriel", Relation: "utilise", Target: "IMAP"},
+		{Source: "Mail", Relation: "utilise", Target: "SMTP"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := s.Describe(ctx, "mail|courriel", 1, "")
+	if !strings.Contains(out, "## Courriel") || !strings.Contains(out, "## Mail") {
+		t.Errorf("alternatives: %q", out)
+	}
+	if out, _ = s.Describe(ctx, "^mail$", 1, ""); strings.Contains(out, "Courriel") || !strings.Contains(out, "## Mail") {
+		t.Errorf("ancres: %q", out)
+	}
+	if out, _ = s.Describe(ctx, "c++(", 1, ""); !strings.Contains(out, "Aucun concept") {
+		t.Errorf("regex invalide: %q", out)
+	}
+}

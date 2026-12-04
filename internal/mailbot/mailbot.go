@@ -437,7 +437,14 @@ func handleMessage(ctx context.Context, client *llm.Client, ic *imapclient.Clien
 	// Copie complète plutôt qu'une simple longueur, car une compaction
 	// pendant le tour peut réécrire conv.Messages.
 	saved := append([]llm.Message(nil), conv.Messages...)
-	conv.AddUser(opts.Ontology.Annotate(ctx, userMessage))
+	annotated, recalled := opts.Ontology.AnnotateNames(ctx, userMessage)
+	conv.AddUser(annotated)
+	// En-tête du mail envoyé : concepts récupérés dans l'ontologie.
+	memHeader := ""
+	if len(recalled) > 0 {
+		memHeader = "[" + strings.Join(recalled, ", ") + "]\n\n"
+		log.Printf("mailbot: mémoire %s", strings.TrimSpace(memHeader))
+	}
 
 	var reply string
 	var accesses accessLog
@@ -477,7 +484,7 @@ func handleMessage(ctx context.Context, client *llm.Client, ic *imapclient.Clien
 	logBlock(fmt.Sprintf("réponse mail › à %s", senderAddr), reply)
 	// La liste des accès n'est ajoutée qu'au mail envoyé, pas à l'historique
 	// de la conversation (déjà alimenté par agent.Run avec la réponse seule).
-	full := reply + accesses.format()
+	full := memHeader + reply + accesses.format()
 	// Mémorisée AVANT l'envoi : si celui-ci échoue, le poll suivant ne renvoie
 	// que cette réponse au lieu de relancer l'agent et ses outils.
 	opts.pendingReplies[mailID] = full

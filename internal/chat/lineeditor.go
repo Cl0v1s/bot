@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bot/internal/ontology"
 	"bytes"
 	"fmt"
 	"os"
@@ -198,7 +199,12 @@ func (e *lineEditor) pasteRunes(s string) []rune {
 // expandPastes remplace dans s chaque marqueur de collage par son contenu.
 func (e *lineEditor) expandPastes(s string) string {
 	for _, p := range e.pastes {
-		s = strings.ReplaceAll(s, p.label, p.content)
+		content := p.content
+		if strings.Count(strings.TrimRight(content, "\n"), "\n") >= 2 {
+			// > 2 lignes : balisé pour que le NER/POS l'ignore.
+			content = ontology.PasteStart + content + ontology.PasteEnd
+		}
+		s = strings.ReplaceAll(s, p.label, content)
 	}
 	return s
 }
