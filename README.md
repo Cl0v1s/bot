@@ -29,7 +29,7 @@ Toutes les variables sont documentées, avec leurs valeurs par défaut, dans `.e
 | `run_claude` | `TOOLS_CLAUDE_ENABLED` (true), `TOOLS_CLAUDE_BIN` (`claude`), `TOOLS_CLAUDE_PERMISSION_MODE` (`auto`), `TOOLS_CLAUDE_TIMEOUT` (10m), `TOOLS_CLAUDE_MAX_TIMEOUT` (30m) |
 | Agent | `AGENT_MAX_STEPS` (8), `AGENT_MAX_CONSECUTIVE_SHELL_FAILURES` (5), `AGENT_REAL_USER_WINDOW` (5m) |
 | Raisonnement | `REASON_ENABLED` (true), `REASON_TIMEOUT` (20s) |
-| Ontologie | `ONTOLOGY_ENABLED` (true), `ONTOLOGY_IDLE` (5m), `CONTEXT_COMPACT_IDLE` (10m), `ONTOLOGY_CLEAN_ON_START` (true), `ONTOLOGY_ORPHAN_DAYS` (90), `ONTOLOGY_EMBEDDING_MODEL` (vide = désactivé), `ONTOLOGY_RELATION_SIMILARITY` (0.9), `ONTOLOGY_NER_MODEL` / `ONTOLOGY_POS_MODEL` (modèles NER/POS du rappel ; vide = désactivé) |
+| Ontologie | `ONTOLOGY_ENABLED` (true), `ONTOLOGY_IDLE` (5m), `CONTEXT_COMPACT_IDLE` (10m), `ONTOLOGY_CLEAN_ON_START` (true), `ONTOLOGY_ORPHAN_DAYS` (90), `ONTOLOGY_EMBEDDING_MODEL` (vide = désactivé), `ONTOLOGY_RELATION_SIMILARITY` (0.9) |
 | Sandbox | `SANDBOX_USER_ENABLED` (true), `SANDBOX_SSH_KEY` (aucune) |
 | Voix | `VOICE_ENABLED` (false), `VOICE_RECORD_CMD` (vide = `pw-record` ; sinon commande écrivant du PCM s16 mono 16 kHz sur sa sortie, ex. `arecord -q -f S16_LE -r 16000 -c 1 -t raw`), `VOICE_MAX_DURATION` (60s), `VOICE_CORRECT` (true), `VOICE_SILENCE_STOP` (2s), `VOICE_SILENCE_THRESHOLD` (500), `VOICE_TTS_ENABLED` (true), `VOICE_TTS_CMD`, `STT_MODEL` (`large-v3-turbo`), `STT_LANGUAGE` (`fr`), `STT_ENGINE` (`gguf`), `STT_DEVICE` (`cpu`) |
 
@@ -109,17 +109,11 @@ La taille du contexte est estimée grossièrement (~4 caractères/token). Quand 
 
 **Pourquoi l'appel de résumé a un format particulier** : rejouer la conversation à résumer avec ses vrais rôles (`user`/`assistant`/`tool`) pousse certains modèles à *continuer* la conversation (produire le tour suivant) plutôt qu'à obéir à l'instruction de résumer, faute de percevoir l'instruction système comme prioritaire sur le déroulé de la conversation — vérifié empiriquement. Le harnais sérialise donc la conversation à résumer en un unique message `user` (texte, sans les mots "Utilisateur"/"Assistant"), suivi d'une demande explicite de résumé — un schéma bien plus fiable pour obtenir un vrai résumé plutôt qu'une réponse de chat.
 
-### Mémoire long terme : rappel automatique depuis l'ontologie
+### Mémoire long terme : consultée par le plan, plus de rappel automatique
 
-Il n'y a plus de fichier `MEMORY.md` : ni créé dans le workspace, ni injecté dans le prompt système, ni alimenté par la compaction (qui ne fait plus que le résumé). La mémoire long terme est le graphe de connaissances (voir « Ontologie » plus bas), consulté **automatiquement** avant chaque requête au LLM, en chat comme en mail :
+Il n'y a plus de fichier `MEMORY.md` : ni créé dans le workspace, ni injecté dans le prompt système, ni alimenté par la compaction (qui ne fait plus que le résumé). La mémoire long terme est le graphe de connaissances (voir « Ontologie » plus bas).
 
-1. les **concepts clés** du message de l'utilisateur sont identifiés par deux modèles exécutés sur CPU, en Go pur (hugot, ONNX quantifié) : **NER** (entités nommées : personnes, organisations, lieux ; `ONTOLOGY_NER_MODEL`, multilingue) et **POS** (étiquetage morpho-syntaxique : noms communs, noms propres, adjectifs ; `ONTOLOGY_POS_MODEL`, français). Ils sont complétés par des heuristiques pour ce que ces modèles reconnaissent mal (sigles, identifiants techniques comme `node.js`, passages entre guillemets) ;
-2. chaque terme est recherché dans l'ontologie (nom du concept présent tel quel dans le message, de préférence le plus précis : « Synapse Medicine » avant « Synapse ») ;
-3. ce que l'ontologie en sait (type, description, liens) est **ajouté à la fin du message de l'utilisateur**, dans un bloc `[MÉMOIRE — ceci n'est PAS un message de l'utilisateur] … [FIN DE LA MÉMOIRE]` qui précise au modèle que ce sont ses propres notes et non des propos de l'utilisateur (5 concepts et 2000 caractères au plus).
-
-Le bloc fait partie du message conservé dans l'historique (le cache du serveur reste valide d'un tour à l'autre), mais il est **retiré avant l'extraction ontologique et la détection de skills** : la base ne se nourrit pas de ses propres rappels.
-
-Les modèles (~135 Mo + ~110 Mo) sont téléchargés une fois dans `<WORKSPACE_DIR>/nlp` et chargés en tâche de fond au démarrage du REPL et du mode mail ; déchargés après 5 min d'inactivité (et par `/unload`), rechargés à la demande. Tant qu'ils ne sont pas prêts, ou s'ils sont désactivés (variable vide), les heuristiques seules les remplacent. Sans ontologie (`ONTOLOGY_ENABLED=false`) ou sans concept reconnu, le message part inchangé. Comme pour l'extraction ontologique, le contenu d'un mail est non fiable : un « fait » injecté dans le graphe par un expéditeur autorisé peut ressortir dans ce bloc.
+Le **rappel automatique** (NER/POS en Go pur, puis heuristiques, qui ajoutaient un bloc `[MEMORY …]` au message de l'utilisateur) est **abandonné** : `ONTOLOGY_NER_MODEL` et `ONTOLOGY_POS_MODEL` n'existent plus, et rien n'est téléchargé dans `<WORKSPACE_DIR>/nlp`. À la place, **le plan d'action commence toujours par `query_ontology`** (objectif d'amorce `concept-info`, `reason.Engine.Seed`) : c'est le modèle qui interroge sa mémoire, avec l'expression régulière de son choix, et c'est le seul outil appelable au départ avec ceux d'édition de l'ontologie et `load_skill`. Le code du rappel (`Store.Annotate`, blocs `[MEMORY …]` retirés par `StripRecall`) reste en place mais n'est plus activé (`Store.NoAutoRecall`). Le contenu d'un mail est non fiable : un « fait » injecté dans le graphe par un expéditeur autorisé peut ressortir dans un résultat de `query_ontology`.
 
 **Migration** : un ancien `MEMORY.md` du workspace n'est plus lu ni modifié (pas supprimé : relisez-le et, si besoin, dites au modèle ce qu'il doit retenir pour qu'il soit extrait dans l'ontologie).
 

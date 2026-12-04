@@ -19,7 +19,6 @@ import (
 	"bot/internal/convo"
 	"bot/internal/llm"
 	"bot/internal/localembed"
-	"bot/internal/localnlp"
 	"bot/internal/mailbot"
 	"bot/internal/mcp"
 	"bot/internal/ontology"
@@ -40,13 +39,9 @@ import (
 //go:embed .env.example
 var defaultEnvContent []byte
 
-// Désactivations TEMPORAIRES (expérience : le modèle construit son plan lui-même).
-// Mettre à false pour rétablir le NER/POS local et le classifieur d'intentions.
-const (
-	tempNoNLP        = true // pas de NER/POS
-	tempNoRecall     = true // pas de rappel automatique (heuristiques comprises) : le modèle interroge lui-même l'ontologie
-	tempNoClassifier = true // pas de classifieur : seul query_ontology est appelable au départ
-)
+// tempNoClassifier : désactive TEMPORAIREMENT le classifieur d'intentions (le
+// modèle construit son plan lui-même). Mettre à false pour le rétablir.
+const tempNoClassifier = true
 
 func main() {
 	// Toujours dans le workspace, jamais relatif au répertoire courant (voir
@@ -154,21 +149,9 @@ func main() {
 				st.Embedder = emb
 				st.RelationSimilarity = cfg.OntologyRelationSimilarity
 			}
-			// NER/POS sur CPU pour le rappel automatique de la mémoire (REPL et
-			// mode mail) : téléchargés (~250 Mo, une fois) et chargés en tâche
-			// de fond dès le démarrage, pour que le premier message n'attende
-			// pas ; déchargés après 5 min d'inactivité, rechargés à la demande.
-			st.NoAutoRecall = tempNoRecall
-			if !tempNoNLP && (cfg.OntologyNERModel != "" || cfg.OntologyPOSModel != "") {
-				tg := &localnlp.Tagger{Dir: filepath.Join(cfg.WorkspaceDir, "nlp"), NERModel: cfg.OntologyNERModel, POSModel: cfg.OntologyPOSModel, IdleTimeout: 5 * time.Minute}
-				defer tg.Close()
-				st.Tagger = tg
-				go func() {
-					if err := tg.Warmup(context.Background()); err != nil {
-						log.Printf("ontologie: NER/POS indisponibles, heuristiques seules: %v", err)
-					}
-				}()
-			}
+			// Plus de rappel automatique (NER/POS et heuristiques abandonnés) : le plan
+			// commence toujours par query_ontology (reason.Engine.Seed).
+			st.NoAutoRecall = true
 			if cfg.OntologyCleanOnStart {
 				rep, err := st.Clean(context.Background(), ontology.CleanOptions{
 					Apply:        true,
@@ -189,14 +172,15 @@ func main() {
 	var reasoner *reason.Engine
 	if cfg.ReasonEnabled {
 		reasoner = reason.New(ontoStore)
+		// Le plan commence TOUJOURS par query_ontology (objectif d'amorce) ; la lecture
+		// et la modification de l'ontologie, et load_skill, sont toujours appelables
+		// (les suppressions, delete_concept et delete_relation, exigent un objectif).
+		reasoner.Seed = []string{"concept-info"}
+		reasoner.Always = []string{tools.QueryOntologyToolName, tools.AddNoteToolName, tools.AddConceptToolName,
+			tools.UpdateConceptToolName, tools.UpdateRelationToolName,
+			"load_skill"} // lecture seule : charger une skill n'exige aucun objectif
 		if tempNoClassifier {
 			reasoner.Classifier = reason.NullClassifier{}
-			reasoner.Seed = []string{"concept-info"}
-			// Lecture et modification de l'ontologie : toujours appelables ; les
-			// suppressions (delete_concept, delete_relation) exigent un plan.
-			reasoner.Always = []string{tools.QueryOntologyToolName, tools.AddNoteToolName, tools.AddConceptToolName,
-				tools.UpdateConceptToolName, tools.UpdateRelationToolName,
-				"load_skill"} // lecture seule : charger une skill n'exige aucun objectif
 		} else {
 			reasoner.Classifier = &reason.LLMClassifier{Client: client, Timeout: cfg.ReasonTimeout}
 		}

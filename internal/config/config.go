@@ -194,14 +194,6 @@ type Config struct {
 	// de fusion (0 < s <= 1).
 	OntologyEmbeddingModel     string
 	OntologyRelationSimilarity float64
-	// OntologyNERModel / OntologyPOSModel : modèles ONNX (dépôts Hugging Face)
-	// d'entités nommées et d'étiquetage morpho-syntaxique, exécutés sur CPU
-	// (voir internal/localnlp), qui identifient les concepts clés du message
-	// de l'utilisateur pour le rappel automatique de la mémoire (voir
-	// ontology.Store.Annotate). "" = ce modèle est désactivé ; les deux
-	// vides : heuristiques seules.
-	OntologyNERModel string
-	OntologyPOSModel string
 
 	// Voice* / STT* : commande vocale du mode chat (voir internal/voice).
 	// VoiceRecordCmd : commande de capture qui écrit du PCM s16 mono 16 kHz
@@ -634,8 +626,6 @@ func Load() Config {
 		OntologyOrphanDays:   ontologyOrphanDays,
 
 		OntologyEmbeddingModel:     getenv("ONTOLOGY_EMBEDDING_MODEL", ""),
-		OntologyNERModel:           getenvAllowEmpty("ONTOLOGY_NER_MODEL", "Xenova/distilbert-base-multilingual-cased-ner-hrl"),
-		OntologyPOSModel:           getenvAllowEmpty("ONTOLOGY_POS_MODEL", "Xenova/french-camembert-postag-model"),
 		OntologyRelationSimilarity: ontologyRelSim,
 
 		VoiceEnabled:          getenvBool("VOICE_ENABLED", false),
