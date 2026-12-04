@@ -146,6 +146,8 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 	// color est calculé sur la sortie d'origine : colorsEnabled fait un
 	// type-assert vers *os.File, qui échouerait sur le syncWriter ci-dessous.
 	color := colorizer(out)
+	// planLog : raisonnement complet des plans du dernier tour, pour /plan.
+	planLog := &agent.PlanLog{}
 	// liveCursor : même calcul, pour savoir si des séquences ANSI de
 	// repositionnement de curseur (indicateur "réflexion", voir
 	// dispatchTurn) peuvent être utilisées sans polluer une sortie non
@@ -407,6 +409,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			&tools.BrowserFetchTool{Timeout: toolsCfg.BrowserFetchTimeout, Perms: perms, Sandboxed: sandboxReady, WaitForUser: confirmBrowserChallenge},
 			&tools.RequestDirectoryAccessTool{Perms: perms},
 			&tools.ListDirTool{},
+			&tools.LoadSkillTool{},
 			&tools.SearchFilesTool{Perms: perms},
 			&tools.MathTool{},
 		}
@@ -598,6 +601,8 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		// goroutine, un Ctrl+C tapé juste après l'envoi arrivait avant
 		// l'armement et tuait le programme au lieu d'annuler le tour.
 		reqCtx, endReq := interrupt.begin(ctx)
+		planLog.Reset()
+		reqCtx = agent.WithPlanLog(reqCtx, planLog)
 		go func() {
 			cancelled := false
 			defer func() { doneCh <- cancelled }()
@@ -613,6 +618,8 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			// comme « mémoire » (voir ontology.Store.Annotate).
 			annotated, recalled := toolsCfg.Ontology.AnnotateNames(reqCtx, line)
 			conv.AddUser(annotated)
+			// Les concepts rappelés nourrissent aussi le moteur de raisonnement.
+			reqCtx = agent.WithRecalled(reqCtx, recalled)
 			if toolsCfg.Ontology != nil {
 				fmt.Fprintln(out, color(ansiGray, "["+strings.Join(recalled, ", ")+"]"))
 			}
@@ -717,7 +724,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 					refreshStatus(0, true)
 					code := ansiYellow // appel d'outil
 					switch {
-					case e.Kind == agent.EventReasoning:
+					case e.Kind == agent.EventReasoning, e.Kind == agent.EventPlan:
 						code = ansiGray // commentaire du modèle avant ses tool_calls
 					case e.Kind == agent.EventToolResult:
 						code = ansiGreen // résultat d'outil
@@ -882,6 +889,27 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		}()
 	}
 
+	// dispatchPlan exécute /plan en tâche de fond (le raisonnement peut
+	// appeler le LLM pour classer la demande).
+	dispatchPlan := func(args []string) {
+		reqCtx, endReq := interrupt.begin(ctx)
+		go func() {
+			cancelled := false
+			defer func() { doneCh <- cancelled }()
+			defer func() {
+				if r := recover(); r != nil {
+					cancelled = false
+					errorLine("[panic interne : %v]\n%s", r, debug.Stack())
+				}
+			}()
+			defer endReq()
+			if err := runPlanCommand(reqCtx, out, registry, toolsCfg.Ontology, planLog, args); err != nil {
+				cancelled = errors.Is(err, context.Canceled)
+				reqErrorLine(err)
+			}
+		}()
+	}
+
 	// dispatchDirect exécute une commande directe ("!cmd") en tâche de fond
 	// (peut être longue, ou demander une confirmation), sans aucun appel
 	// LLM : la sortie est affichée puis ajoutée à la conversation comme
@@ -935,6 +963,10 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		}
 		if isOntologyCommand(line) {
 			dispatchOntology(strings.Fields(line)[1:])
+			return true, false
+		}
+		if isPlanCommand(line) {
+			dispatchPlan(strings.Fields(line)[1:])
 			return true, false
 		}
 		if handled, ex := runCommand(line); handled {
@@ -1312,5 +1344,5 @@ func isQueueCommand(line string) bool {
 	case "/exit", "/quit", "/new", "/reset", "/stats", "/context", "/compact", "/unload":
 		return true
 	}
-	return isOntologyCommand(line) || isThinkCommand(line)
+	return isOntologyCommand(line) || isPlanCommand(line) || isThinkCommand(line)
 }

@@ -1,0 +1,121 @@
+;; Règles Datalog (syntaxe EDN de Janus) : traversée de l'arbre de décision,
+;; exploitation du contexte issu de l'ontologie, planification, et règles de
+;; VALIDATION de la base (voir les tests). Ce fichier est une suite de règles
+;; SANS crochet englobant : le code l'entoure de « [ ] » et y ajoute les règles
+;; dérivées de l'ontologie (un prédicat rel_<type> par type de relation, is_<type>
+;; par type de concept) avant de l'analyser.
+;;
+;; Vocabulaire des faits :
+;;   :tool/name :tool/kind :tool/cost :tool/risk :tool/alias* :tool/provides*
+;;   :tool/needs*                      capacités (capabilities.edn ; * = plusieurs valeurs)
+;;   :avail/name :avail/desc           outils réellement proposés au modèle (code)
+;;   :state/name :state/label          états du monde (states.edn)
+;;   :dt/id :dt/root :dt/test :dt/yes :dt/no :dt/goal :dt/why   arbre (tree.edn)
+;;   :feat/name                        traits du prompt (code, features.go)
+;;   :known/state*                     états acquis d'emblée
+;;   :path/value :path/kind            chemins cités et leur nature (file, dir, missing,
+;;                                     unknown), observée par le code (os.Stat)
+;;   :pk/kind :pk/state* :pk/trait     ce que chaque nature apporte (paths.edn)
+;;   :goal/state :goal/why             objectifs directs (skills, services)
+;;   :concept/key :concept/type :concept/seed   ontologie : concepts
+;;   :rel/src :rel/dst :rel/type       ontologie : relations
+;;   :lex/rel-prefer* :lex/rel-avoid*  types de relation valant préférence / aversion
+;;
+;; Un prédicat n'en invoque que de plus bas niveau (ou de lui-même), sauf sous
+;; « not » : la négation ne porte que sur une strate inférieure (stratification).
+
+;; ---------------------------------------------------------------------------
+;; 1. Arbre de décision : les nœuds visités depuis chaque racine, selon les
+;;    traits présents (yes) ou absents (no), et les objectifs des feuilles.
+;; ---------------------------------------------------------------------------
+[(test-holds ?t) [?f :feat/name ?t]]
+;; Traits dérivés de la nature des chemins cités (table de paths.edn).
+[(test-holds ?t) [?p :path/kind ?k] [?m :pk/kind ?k] [?m :pk/trait ?t]]
+[(visit ?n) [?x :dt/root true] [?x :dt/id ?n]]
+[(visit ?c) (visit ?n) [?x :dt/id ?n] [?x :dt/test ?t] (test-holds ?t) [?x :dt/yes ?c]]
+[(visit ?c) (visit ?n) [?x :dt/id ?n] [?x :dt/test ?t] (not (test-holds ?t)) [?x :dt/no ?c]]
+[(tree-goal ?g ?why) (visit ?n) [?x :dt/id ?n] [?x :dt/goal ?g] [?x :dt/why ?why]]
+[(goal ?g ?why) (tree-goal ?g ?why)]
+[(goal ?g ?why) [?x :goal/state ?g] [?x :goal/why ?why]]
+
+;; ---------------------------------------------------------------------------
+;; 2. Outils disponibles et contexte issu de l'ontologie. link/related :
+;;    voisinage (non orienté) des concepts exportés. prefer/avoid : l'ontologie
+;;    dit « X UTILISE/PRÉFÈRE Y » ou « X ÉVITE Y » avec Y un outil, un service
+;;    ou une skill.
+;; ---------------------------------------------------------------------------
+[(avail ?n) [?a :avail/name ?n]]
+[(alias ?n ?k) [?t :tool/name ?n] [?t :tool/alias ?k]]
+[(alias ?n ?k) [?t :tool/name ?n] [(identity ?n) ?k]]
+[(link ?a ?b) [?e :rel/src ?a] [?e :rel/dst ?b]]
+[(link ?a ?b) [?e :rel/src ?b] [?e :rel/dst ?a]]
+[(related ?a ?b) (link ?a ?b)]
+[(related ?a ?c) (link ?a ?b) (related ?b ?c)]
+[(seed ?k) [?c :concept/seed true] [?c :concept/key ?k]]
+[(ctx-tool ?tn ?k) (seed ?k) (alias ?tn ?k) (avail ?tn)]
+[(ctx-tool ?tn ?k) (seed ?s) (related ?s ?k) (alias ?tn ?k) (avail ?tn)]
+[(prefer ?tn) [?e :rel/type ?ty] [?l :lex/rel-prefer ?ty] [?e :rel/dst ?k] (alias ?tn ?k)]
+[(avoid ?tn) [?e :rel/type ?ty] [?l :lex/rel-avoid ?ty] [?e :rel/dst ?k] (alias ?tn ?k)]
+
+;; ---------------------------------------------------------------------------
+;; 3. Planification. Un état est « à faire » (todo) s'il est visé et pas déjà
+;;    acquis, ou si un outil retenu pour un état à faire l'exige. Pour chaque
+;;    état, on retient l'outil candidat (disponible) de moindre coût effectif
+;;    (préféré : -1, évité : +10), à égalité le premier par nom. Les
+;;    dépendances (dep) ordonnent les étapes (tri topologique dans le code) : un outil passe après ceux qui
+;;    produisent ce qu'il exige, après toute skill (à lire d'abord), et une
+;;    commande demandée (command-result) après les modifications de fichiers
+;;    (qu'elle sert souvent à tester), et la réponse directe (reply) en dernier.
+;; ---------------------------------------------------------------------------
+[(known ?s) [?k :known/state ?s]]
+;; Un chemin cité rend acquis les états que sa nature apporte (paths.edn) : un
+;; fichier existant donne file-path ; un dossier seulement dir-path (il faut
+;; alors y chercher le fichier) ; un chemin inexistant, un nom à créer.
+[(known ?s) [?p :path/kind ?k] [?m :pk/kind ?k] [?m :pk/state ?s]]
+[(cand ?s ?n) [?t :tool/provides ?s] [?t :tool/name ?n] (avail ?n)]
+[(eff ?n ?e) [?t :tool/name ?n] [?t :tool/cost ?c] (not (prefer ?n)) (not (avoid ?n)) [(+ ?c 0) ?e]]
+[(eff ?n ?e) [?t :tool/name ?n] [?t :tool/cost ?c] (prefer ?n) (not (avoid ?n)) [(- ?c 1) ?e]]
+[(eff ?n ?e) [?t :tool/name ?n] [?t :tool/cost ?c] (avoid ?n) [(+ ?c 10) ?e]]
+[(worse ?s ?n) (cand ?s ?n) (cand ?s ?m) (eff ?n ?en) (eff ?m ?em) [(< ?em ?en)]]
+[(worse ?s ?n) (cand ?s ?n) (cand ?s ?m) (eff ?n ?en) (eff ?m ?em) [(= ?em ?en)] [(< ?m ?n)]]
+[(provider ?s ?n) (cand ?s ?n) (not (worse ?s ?n))]
+
+[(todo ?s) (goal ?s ?w) (not (known ?s))]
+[(todo ?s2) (todo ?s) (provider ?s ?n) [?t :tool/name ?n] [?t :tool/needs ?s2] (not (known ?s2))]
+[(step ?n ?s) (todo ?s) (provider ?s ?n)]
+[(unmet ?s) (todo ?s) (not (cand ?s ?any))]
+[(dep ?a ?b) (step ?b ?sb) [?t :tool/name ?b] [?t :tool/needs ?s] (not (known ?s)) (provider ?s ?a) (step ?a ?sa)]
+[(dep ?a ?b) (step ?a ?sa) [?ta :tool/name ?a] [?ta :tool/kind "skill"] (step ?b ?sb) [?tb :tool/name ?b] [?tb :tool/kind ?k] [(!= ?k "skill")]]
+[(dep ?a ?b) (step ?a ?sa) [?ta :tool/name ?a] [?ta :tool/risk "write"] (step ?b ?sb) [(= ?sb "command-result")] [(!= ?a ?b)]]
+;; La réponse directe vient en dernier : elle présente ce que les autres étapes ont produit.
+[(dep ?a ?b) (step ?a ?sa) [?ta :tool/name ?a] [?ta :tool/kind ?ka] [(!= ?ka "reply")] (step ?b ?sb) [?tb :tool/name ?b] [?tb :tool/kind "reply"]]
+[(mutates ?n) (step ?n ?s) [?t :tool/name ?n] [?t :tool/risk "write"]]
+[(state-label ?s ?l) [?x :state/name ?s] [?x :state/label ?l]]
+
+;; ---------------------------------------------------------------------------
+;; 4. Validation de la base de connaissances (chaque prédicat doit être vide).
+;; ---------------------------------------------------------------------------
+;; Cycle de dépendances entre outils du catalogue (rendrait l'ordre des étapes arbitraire).
+[(tdep ?a ?b) [?t :tool/name ?a] [?t :tool/needs ?s] [?u :tool/provides ?s] [?u :tool/name ?b] [(!= ?a ?b)]]
+[(tdep ?a ?c) (tdep ?a ?b) (tdep ?b ?c)]
+[(cyclic ?a) (tdep ?a ?a)]
+;; Arbre : enfant inexistant, nœud mal formé (ni test ni objectif, ou les deux),
+;; nœud inatteignable, objectif sans libellé.
+[(dt-exists ?n) [?x :dt/id ?n]]
+[(dt-root ?n) [?x :dt/id ?n] [?x :dt/root true]]
+[(dt-has-test ?n) [?x :dt/id ?n] [?x :dt/test ?t]]
+[(dt-has-goal ?n) [?x :dt/id ?n] [?x :dt/goal ?g]]
+[(dt-child ?n ?c) [?x :dt/id ?n] [?x :dt/yes ?c]]
+[(dt-child ?n ?c) [?x :dt/id ?n] [?x :dt/no ?c]]
+[(dt-referenced ?c) (dt-child ?n ?c)]
+[(dt-dangling ?n ?c) (dt-child ?n ?c) (not (dt-exists ?c))]
+[(dt-malformed ?n) (dt-has-test ?n) (dt-has-goal ?n)]
+[(dt-malformed ?n) (dt-exists ?n) (not (dt-has-test ?n)) (not (dt-has-goal ?n))]
+[(dt-orphan ?n) (dt-exists ?n) (not (dt-referenced ?n)) (not (dt-root ?n))]
+[(dt-unlabelled ?g) [?x :dt/goal ?g] (not (state-label ?g ?l))]
+[(dt-tested ?t) [?x :dt/test ?t]]
+;; Table paths.edn : état apporté sans libellé.
+[(pk-unlabelled ?s) [?m :pk/state ?s] (not (state-label ?s ?l))]
+;; Outil natif dont un état fourni ou exigé n'a pas de libellé.
+[(unlabelled-state ?s) [?t :tool/kind "builtin"] [?t :tool/provides ?s] (not (state-label ?s ?l))]
+[(unlabelled-state ?s) [?t :tool/kind "builtin"] [?t :tool/needs ?s] (not (state-label ?s ?l))]

@@ -14,7 +14,6 @@ import (
 
 	"bot/internal/convo"
 	"bot/internal/llm"
-	"bot/internal/skills"
 	"bot/internal/tools"
 )
 
@@ -41,6 +40,7 @@ const ToolUsagePrompt = `Des outils sont disponibles. Règles d'usage :
 - Ne devine jamais si tu as accès à quelque chose : essaie l'outil et adapte ta réponse au résultat réel.
 - Fichiers : le contexte est limité. Lis avec read_file en utilisant "search" ou "offset"/"length" plutôt qu'en entier ; modifie avec edit_file (remplacement ciblé) ; crée avec create_file.
 - JSON : utilise edit_json (jamais create_file). Si le fichier est gros (risque de dépasser ta limite de sortie), crée un squelette minimal (op "set", pointer "", value {} ou []), puis ajoute le contenu par morceaux modestes (op append/set/merge au chemin voulu), un morceau par appel.
+- Présentation : une synthèse, un rapport, un résumé, une analyse ou une explication se présentent directement dans ta réponse (affichée dans la conversation, ou envoyée par mail), jamais dans un fichier — sauf si l'utilisateur réclame explicitement un fichier (nom, chemin ou format). N'utilise ni create_file ni le scratchpad pour « montrer » un contenu.
 - Outils MCP (Slack, etc.) : uniquement si la demande concerne explicitement ce service (ses messages, canaux, données). Pour une recherche d'information générale, utilise la recherche web (browser_fetch, ou run_shell avec curl).`
 
 // VerificationPrompt impose de valider ses hypothèses AVANT d'agir plutôt
@@ -170,6 +170,9 @@ const (
 	// fragment.
 	EventContentDelta
 	EventReasoningDelta
+	// EventPlan : plan d'action déduit par le moteur de règles avant le
+	// premier appel au modèle (voir addPlan), dans Result.
+	EventPlan
 )
 
 type Event struct {
@@ -190,6 +193,11 @@ func (e Event) Format() string {
 	switch e.Kind {
 	case EventWarning:
 		fmt.Fprintf(&b, "\n[avertissement: %s]\n", e.Result)
+	case EventPlan:
+		b.WriteString("\n┄ plan (moteur de règles)\n")
+		for _, line := range strings.Split(strings.TrimRight(truncateForDisplay(e.Result, 4000), "\n"), "\n") {
+			fmt.Fprintf(&b, "┆ %s\n", line)
+		}
 	case EventReasoning:
 		b.WriteString("\n┄ réflexion\n")
 		for _, line := range strings.Split(strings.TrimRight(truncateForDisplay(e.Result, 4000), "\n"), "\n") {
@@ -355,16 +363,19 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 	// d'affilée en ce moment".
 	consecutiveShellFailures := 0
 	truncationRecoveries := 0
-	// skillsNudged : skills déjà signalées comme annoncées-sans-être-lues
-	// dans ce Run, pour ne bloquer qu'une fois chacune (pas de boucle).
-	skillsNudged := map[string]bool{}
-	// Rappel de skill ajouté à la demande de l'utilisateur AVANT que le modèle
-	// n'agisse (voir skillReminder) : plus efficace qu'un refus a posteriori.
-	if all := skillsFromContext(ctx); len(all) > 0 {
-		full := conv.Full()
-		if note := skillReminder(relevantSkills(all, lastUserMessage(full), full)); note != "" {
-			conv.AppendToLastUser(note)
+	replans := 0
+	// Demande telle qu'écrite, avant tout ajout (plan, rappel de skill).
+	userPrompt := lastUserMessage(conv.Full())
+	// Plan d'action déduit par le moteur de règles (voir internal/reason) :
+	// quels outils ET quelles skills, dans quel ordre, pour cette demande — les
+	// skills y sont des capacités comme les autres.
+	plan, _ := addPlan(ctx, conv, registry, userPrompt, func(m string) {
+		if onEvent != nil {
+			onEvent(Event{Kind: EventWarning, Result: m})
 		}
+	})
+	if plan != "" && onEvent != nil {
+		onEvent(Event{Kind: EventPlan, Result: plan})
 	}
 	for step := 0; step < maxSteps; step++ {
 		// Un échec de compaction ne doit JAMAIS faire échouer le tour : la
@@ -488,37 +499,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 			}
 		}
 
-		// Garde-fou de cohérence : le modèle a cité une skill dans sa
-		// réflexion mais n'en lit pas le fichier dans ce lot. On n'exécute
-		// pas le lot (chaque appel reçoit tout de même son résultat "tool")
-		// et on lui rappelle de lire la skill d'abord. Une fois par skill.
-		var skillBlock string
-		if all := skillsFromContext(ctx); len(all) > 0 {
-			note := msg.ReasoningContent + "\n" + msg.Content
-			var fresh []skills.Skill
-			for _, sk := range announcedUnreadSkills(all, note, conv.Full()) {
-				if !skillsNudged[sk.Path] {
-					skillsNudged[sk.Path] = true
-					fresh = append(fresh, sk)
-				}
-			}
-			if len(fresh) > 0 {
-				skillBlock = skillAnnouncedNudge(fresh)
-				if onEvent != nil {
-					onEvent(Event{Kind: EventWarning, Result: "skill annoncée mais non lue : lot d'appels non exécuté"})
-				}
-			}
-		}
-
 		for _, tc := range msg.ToolCalls {
-			if skillBlock != "" {
-				conv.AppendRaw(llm.Message{Role: "tool", ToolCallID: tc.ID, Content: skillBlock})
-				if onEvent != nil {
-					onEvent(Event{Kind: EventToolCall, Tool: tc.Function.Name, Args: tc.Function.Arguments})
-					onEvent(Event{Kind: EventToolResult, Tool: tc.Function.Name, Result: skillBlock})
-				}
-				continue
-			}
 			// Annulé (Ctrl+C...) en cours de lot : les appels restants ne sont
 			// PAS exécutés (un edit_file/create_file ne regarde pas ctx et
 			// s'appliquerait quand même), mais chacun reçoit son résultat
@@ -552,12 +533,24 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 				}
 			}
 
-			if tc.Function.Name == "run_shell" && commandNotFound(result) {
-				result += commandNotFoundHint(skillsFromContext(ctx))
-			}
-
 			if callErr != nil {
 				result = "erreur: " + callErr.Error()
+			}
+
+			// Une skill vient d'être chargée : ses instructions changent
+			// souvent largement le plan. On le reconstruit, et le nouveau
+			// plan est joint au résultat (c'est là que le modèle le lit).
+			var newPlan string
+			if tc.Function.Name == "load_skill" && callErr == nil && replans < maxReplans {
+				replans++
+				newPlan = replanAfterSkill(ctx, conv, registry, func(m string) {
+					if onEvent != nil {
+						onEvent(Event{Kind: EventWarning, Result: m})
+					}
+				})
+				if newPlan != "" {
+					result += "\n\n[plan reconstruit d'après cette skill — il remplace le plan initial]\n" + newPlan
+				}
 			}
 
 			// Ajouté à conv AVANT l'événement : l'affichage du niveau de
@@ -570,6 +563,9 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 
 			if onEvent != nil {
 				onEvent(Event{Kind: EventToolResult, Tool: tc.Function.Name, Result: result, Err: callErr})
+				if newPlan != "" {
+					onEvent(Event{Kind: EventPlan, Result: newPlan})
+				}
 			}
 		}
 

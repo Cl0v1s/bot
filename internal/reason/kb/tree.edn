@@ -1,0 +1,77 @@
+;; Arbre de décision : quels OBJECTIFS (états à atteindre) la demande
+;; appelle-t-elle ?
+;;
+;; Chaque nœud teste un trait du prompt (tranché par le LLM, voir classify.go) : :dt/yes mène au
+;; nœud suivant si le trait est présent, :dt/no sinon (pas de clé = on
+;; s'arrête là). Une feuille porte un objectif (:dt/goal) et la raison de son
+;; choix (:dt/why). La traversée est faite par les règles « visit » de
+;; rules.edn. Plusieurs racines (:dt/root true) coexistent, une par domaine,
+;; car une demande peut en viser plusieurs à la fois (« lis ce fichier et
+;; lance les tests »).
+;;
+;; L'arbre dit QUOI atteindre ; COMMENT (quels outils, dans quel ordre) est
+;; l'affaire du planificateur.
+[
+ ;; --- Information externe ou mémoire ---
+ {:dt/id "info" :dt/root true :dt/test "has-url" :dt/yes "info.url" :dt/no "info.web"}
+ {:dt/id "info.url"  :dt/goal "web-content" :dt/why "une URL est fournie dans la demande"}
+ {:dt/id "info.web"  :dt/test "wants-web" :dt/yes "info.web.leaf" :dt/no "info.recall"}
+ {:dt/id "info.web.leaf" :dt/goal "web-content" :dt/why "information externe ou récente demandée"}
+ {:dt/id "info.recall"   :dt/test "ctx-concept" :dt/yes "info.recall.q"}
+ {:dt/id "info.recall.q" :dt/test "wants-recall" :dt/yes "info.recall.leaf"}
+ {:dt/id "info.recall.leaf" :dt/goal "concept-info" :dt/why "question sur un concept connu de la mémoire"}
+
+ ;; --- Fichiers ---
+ {:dt/id "files" :dt/root true :dt/test "wants-edit" :dt/yes "files.edit" :dt/no "files.create"}
+ {:dt/id "files.edit" :dt/test "has-json" :dt/yes "files.edit.json" :dt/no "files.edit.text"}
+ {:dt/id "files.edit.json" :dt/goal "json-modified" :dt/why "modification d'un fichier JSON (edit_json, jamais create_file)"}
+ {:dt/id "files.edit.text" :dt/goal "file-modified" :dt/why "modification d'un fichier existant"}
+ {:dt/id "files.create" :dt/test "wants-create" :dt/yes "files.create.exists" :dt/no "files.read"}
+ ;; Embranchement selon la nature du chemin cité (paths.edn) : create_file échoue
+ ;; sur un fichier qui existe déjà.
+ {:dt/id "files.create.exists" :dt/test "path-is-file" :dt/yes "files.create.overwrite" :dt/no "files.create.kind"}
+ {:dt/id "files.create.overwrite" :dt/goal "file-modified" :dt/why "le fichier cité existe déjà : create_file échouerait, on le modifie (edit_file, append pour ajouter)"}
+ {:dt/id "files.create.kind" :dt/test "has-json" :dt/yes "files.create.json" :dt/no "files.create.text"}
+ {:dt/id "files.create.json" :dt/goal "json-modified" :dt/why "création d'un fichier JSON (squelette puis edit_json)"}
+ {:dt/id "files.create.text" :dt/goal "file-created" :dt/why "création d'un nouveau fichier"}
+ {:dt/id "files.read" :dt/test "wants-read" :dt/yes "files.read.leaf" :dt/no "files.find"}
+ {:dt/id "files.read.leaf" :dt/goal "file-content" :dt/why "lecture d'un fichier demandée"}
+ {:dt/id "files.find" :dt/test "wants-find" :dt/yes "files.find.web" :dt/no "files.list"}
+ ;; « cherche … sur le web » n'est pas une recherche de fichier.
+ {:dt/id "files.find.web" :dt/test "wants-web" :dt/no "files.find.leaf"}
+ {:dt/id "files.find.leaf" :dt/goal "file-path" :dt/why "recherche d'un fichier ou d'un contenu local"}
+ {:dt/id "files.list" :dt/test "wants-list" :dt/yes "files.list.leaf"}
+ {:dt/id "files.list.leaf" :dt/goal "dir-listing" :dt/why "contenu d'un répertoire demandé"}
+
+ ;; Chemin cité qui est un DOSSIER alors qu'on veut y créer un fichier : on liste
+ ;; d'abord son contenu (pour choisir le nom et éviter un doublon).
+ {:dt/id "files.dir" :dt/root true :dt/test "path-is-dir" :dt/yes "files.dir.create"}
+ {:dt/id "files.dir.create" :dt/test "wants-create" :dt/yes "files.dir.create.leaf"}
+ {:dt/id "files.dir.create.leaf" :dt/goal "dir-listing" :dt/why "le chemin cité est un dossier : on liste son contenu avant d'y créer un fichier"}
+
+ ;; --- Présentation ---
+ ;; Une synthèse, un rapport, un résumé, une explication : présentés DANS la
+ ;; réponse (REPL ou mail), pas dans un fichier. Un fichier n'est produit que
+ ;; si la demande en réclame un (branche « files.create » ci-dessus).
+ {:dt/id "present" :dt/root true :dt/test "wants-present" :dt/yes "present.leaf"}
+ {:dt/id "present.leaf" :dt/goal "content-presented" :dt/why "contenu à présenter directement dans la conversation, sans fichier"}
+
+ ;; --- Exécution ---
+ {:dt/id "exec" :dt/root true :dt/test "wants-run" :dt/yes "exec.leaf"}
+ {:dt/id "exec.leaf" :dt/goal "command-result" :dt/why "exécution d'une commande demandée"}
+
+ ;; --- Calcul ---
+ {:dt/id "calc" :dt/root true :dt/test "wants-calc" :dt/yes "calc.leaf" :dt/no "calc.expr"}
+ {:dt/id "calc.expr" :dt/test "has-expression" :dt/yes "calc.leaf"}
+ {:dt/id "calc.leaf" :dt/goal "number" :dt/why "calcul à effectuer"}
+
+ ;; --- Mémoire ---
+ {:dt/id "mem" :dt/root true :dt/test "wants-ontology-edit" :dt/yes "mem.edit" :dt/no "mem.remember"}
+ {:dt/id "mem.edit" :dt/goal "concept-edited" :dt/why "correction de concepts ou de relations de l'ontologie"}
+ {:dt/id "mem.remember" :dt/test "wants-remember" :dt/yes "mem.remember.leaf"}
+ {:dt/id "mem.remember.leaf" :dt/goal "memory-updated" :dt/why "information à retenir pour plus tard"}
+
+ ;; --- Délégation ---
+ {:dt/id "dlg" :dt/root true :dt/test "wants-delegate" :dt/yes "dlg.leaf"}
+ {:dt/id "dlg.leaf" :dt/goal "code-change" :dt/why "évolution de code d'envergure : à déléguer à run_claude"}
+]

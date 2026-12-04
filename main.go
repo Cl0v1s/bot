@@ -23,6 +23,7 @@ import (
 	"bot/internal/mailbot"
 	"bot/internal/mcp"
 	"bot/internal/ontology"
+	"bot/internal/reason"
 	"bot/internal/sandbox"
 	"bot/internal/skills"
 	"bot/internal/smtpclient"
@@ -112,6 +113,7 @@ func main() {
 	client.HTTPClient.Timeout = cfg.LLMTimeout
 	client.ContextTokens = cfg.ContextMaxTokens
 	client.Parallel = cfg.LLMParallel
+	client.CacheRAMMiB = cfg.LLMCacheRAMMiB
 	client.DisableVision = cfg.LLMDisableVision
 	client.MaxTokens = cfg.LLMMaxTokens
 	client.EnableThinking = cfg.LLMEnableThinking
@@ -168,6 +170,14 @@ func main() {
 				}
 			}
 		}
+	}
+
+	// Moteur de raisonnement Datalog (voir internal/reason) : plan d'outils
+	// ajouté à chaque demande. nil = désactivé (agent.WithReasoner l'ignore).
+	var reasoner *reason.Engine
+	if cfg.ReasonEnabled {
+		reasoner = reason.New(ontoStore)
+		reasoner.Classifier = &reason.LLMClassifier{Client: client, Timeout: cfg.ReasonTimeout}
 	}
 
 	if cfg.SandboxUserEnabled && (os.Args[1] == "chat" || os.Args[1] == "mail") {
@@ -243,7 +253,7 @@ func main() {
 		// est en cours, sortie immédiate sinon). Un ctx pré-annulé par un
 		// premier signal casserait silencieusement toutes les requêtes
 		// suivantes.
-		if err := chat.Run(agent.WithSkills(context.Background(), loadedSkills), client, conv, toolsCfg, os.Stdin, os.Stdout); err != nil {
+		if err := chat.Run(agent.WithReasoner(agent.WithSkills(context.Background(), loadedSkills), reasoner), client, conv, toolsCfg, os.Stdin, os.Stdout); err != nil {
 			log.Fatalf("mode chat: %v", err)
 		}
 
@@ -322,6 +332,7 @@ func main() {
 				// non fiable (voir l'avertissement MAIL_TOOLS_ENABLED
 				// ci-dessus).
 				&tools.ListDirTool{},
+				&tools.LoadSkillTool{},
 				// search_files : mêmes permissions que read_file (voir son commentaire).
 				&tools.SearchFilesTool{Perms: perms},
 				// math : calcul pur, aucun effet de bord ni accès externe.
@@ -432,7 +443,7 @@ func main() {
 		if ontoStore != nil && cfg.OntologyIdle > 0 {
 			opts.Distiller = &ontology.Distiller{Store: ontoStore, Client: client}
 		}
-		if err := mailbot.Run(agent.WithSkills(ctx, loadedSkills), client, opts); err != nil {
+		if err := mailbot.Run(agent.WithReasoner(agent.WithSkills(ctx, loadedSkills), reasoner), client, opts); err != nil {
 			log.Fatalf("mode mail: %v", err)
 		}
 

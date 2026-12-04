@@ -1,0 +1,23 @@
+;; États du monde que les outils fournissent ou exigent, avec leur libellé
+;; (montré au modèle dans le plan). Les états dynamiques (skill:<nom>,
+;; external:<serveur>, tool:<nom>) reçoivent leur libellé du code.
+[
+ {:state/name "path-known"     :state/label "chemin du fichier visé (existant ou à créer)"}
+ {:state/name "file-path"      :state/label "chemin exact d'un fichier existant"}
+ {:state/name "dir-path"       :state/label "chemin d'un dossier"}
+ {:state/name "file-content"   :state/label "contenu du fichier"}
+ {:state/name "skill-loader"   :state/label "chargement d'une skill"}
+ {:state/name "dir-listing"    :state/label "contenu du répertoire"}
+ {:state/name "file-created"   :state/label "fichier créé"}
+ {:state/name "file-modified"  :state/label "fichier modifié"}
+ {:state/name "json-modified"  :state/label "fichier JSON modifié"}
+ {:state/name "web-content"    :state/label "information du web"}
+ {:state/name "command-result" :state/label "résultat de commande"}
+ {:state/name "number"         :state/label "résultat de calcul"}
+ {:state/name "concept-info"   :state/label "connaissances de l'ontologie"}
+ {:state/name "memory-updated" :state/label "mémoire mise à jour"}
+ {:state/name "concept-edited" :state/label "ontologie corrigée"}
+ {:state/name "code-change"    :state/label "changement de code délégué"}
+ {:state/name "content-presented" :state/label "contenu présenté dans la conversation"}
+ {:state/name "dir-access"     :state/label "accès au répertoire"}
+]

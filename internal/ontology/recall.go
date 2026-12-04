@@ -78,18 +78,39 @@ func stripPasted(text string) string {
 	}
 }
 
-// StripRecall retire de text le bloc ajouté par Annotate, pour retrouver ce
-// que l'utilisateur a réellement écrit.
+// PlanStart / PlanEnd délimitent le bloc « plan d'action » que le moteur de
+// raisonnement (internal/reason) ajoute au message de l'utilisateur : comme
+// le bloc mémoire, ce n'est pas un propos de l'utilisateur.
+const (
+	PlanStart = "[PLAN D'ACTION — ceci n'est PAS un message de l'utilisateur]"
+	PlanEnd   = "[FIN DU PLAN]"
+)
+
+// stripBlock retire de text chaque bloc start…end (un bloc non fermé court
+// jusqu'à la fin).
+func stripBlock(text, start, end string) string {
+	for {
+		i := strings.Index(text, start)
+		if i < 0 {
+			return text
+		}
+		out := text[:i]
+		if j := strings.Index(text[i:], end); j >= 0 {
+			out += text[i+j+len(end):]
+		}
+		text = out
+	}
+}
+
+// StripRecall retire de text les blocs ajoutés automatiquement (mémoire,
+// plan d'action), pour retrouver ce que l'utilisateur a réellement écrit.
 func StripRecall(text string) string {
-	i := strings.Index(text, RecallStart)
-	if i < 0 {
+	if !strings.Contains(text, RecallStart) && !strings.Contains(text, PlanStart) {
 		return text
 	}
-	out := text[:i]
-	if j := strings.Index(text[i:], RecallEnd); j >= 0 {
-		out += text[i+j+len(RecallEnd):]
-	}
-	return strings.TrimSpace(out)
+	text = stripBlock(text, RecallStart, RecallEnd)
+	text = stripBlock(text, PlanStart, PlanEnd)
+	return strings.TrimSpace(text)
 }
 
 // Tagger identifie les termes clés d'un texte avec de vrais modèles NER/POS
@@ -509,3 +530,23 @@ var stopwords = func() map[string]bool {
 
 // normTok normalise un mot isolé comme nameTokens (casse, accents, pluriel).
 func normTok(w string) string { return strings.Join(nameTokens(w), " ") }
+
+// SupersededPlan remplace un bloc de plan devenu périmé (voir
+// SupersedePlan) : conserve les marqueurs, donc StripRecall continue de le
+// retirer.
+const SupersededPlan = PlanStart + "\nCe plan initial est périmé : suis le plan le plus récent, donné dans le résultat de load_skill.\n" + PlanEnd
+
+// SupersedePlan remplace par SupersededPlan le premier bloc de plan de text
+// (aucun changement s'il n'y en a pas) ; retourne le texte et si un bloc a
+// été remplacé.
+func SupersedePlan(text string) (string, bool) {
+	i := strings.Index(text, PlanStart)
+	if i < 0 {
+		return text, false
+	}
+	j := strings.Index(text[i:], PlanEnd)
+	if j < 0 {
+		return text[:i] + SupersededPlan, true
+	}
+	return text[:i] + SupersededPlan + text[i+j+len(PlanEnd):], true
+}

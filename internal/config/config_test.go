@@ -136,3 +136,31 @@ func TestRequireMailRefusesEmptyAllowFrom(t *testing.T) {
 		t.Fatalf("configuration valide refusée: %v", err)
 	}
 }
+
+// LLM_CACHE_RAM : absent ou invalide = non transmis ; 0 est une vraie valeur
+// (cache désactivé), distincte de « non défini ».
+func TestLLMCacheRAM(t *testing.T) {
+	cases := []struct {
+		val  string
+		want *int
+	}{
+		{"", nil},
+		{"abc", nil},
+		{"-2", nil},
+		{"0", intp(0)},
+		{"-1", intp(-1)},
+		{" 2048 ", intp(2048)},
+	}
+	for _, c := range cases {
+		t.Setenv("LLM_CACHE_RAM", c.val)
+		got := Load().LLMCacheRAMMiB
+		switch {
+		case c.want == nil && got != nil:
+			t.Errorf("LLM_CACHE_RAM=%q : %d, attendu non défini", c.val, *got)
+		case c.want != nil && (got == nil || *got != *c.want):
+			t.Errorf("LLM_CACHE_RAM=%q : %v, attendu %d", c.val, got, *c.want)
+		}
+	}
+}
+
+func intp(n int) *int { return &n }

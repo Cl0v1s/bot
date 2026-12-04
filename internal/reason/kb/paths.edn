@@ -1,0 +1,20 @@
+;; Nature d'un chemin cité par la demande : ce qu'il APPORTE au plan.
+;;
+;; Le code observe le système de fichiers (os.Stat : existence et type, jamais
+;; le contenu) et pose, pour chaque chemin, le fait « :path/kind » ; les règles
+;; de rules.edn en tirent, selon cette table :
+;;   :pk/state  les états que le chemin rend acquis (known)
+;;   :pk/trait  le trait que l'arbre de décision peut tester (tree.edn)
+;;
+;;   file     fichier existant : on peut le lire, le modifier ; pas le créer
+;;   dir      dossier : on le liste ou on y cherche ; ce n'est pas un fichier à
+;;            lire (pas de file-path), mais c'est un lieu où créer (path-known)
+;;   missing  n'existe pas : un nom pour créer, mais rien à lire (à chercher)
+;;   unknown  non vérifiable (chemin relatif, accès refusé, nature inconnue) :
+;;            traité comme un fichier, comme avant ; le modèle adaptera
+[
+ {:pk/kind "file"    :pk/state ["file-path" "path-known"] :pk/trait "path-is-file"}
+ {:pk/kind "dir"     :pk/state ["dir-path" "path-known"]  :pk/trait "path-is-dir"}
+ {:pk/kind "missing" :pk/state ["path-known"]             :pk/trait "path-is-missing"}
+ {:pk/kind "unknown" :pk/state ["file-path" "path-known"] :pk/trait "path-is-unknown"}
+]

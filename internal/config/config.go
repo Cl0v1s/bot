@@ -41,6 +41,11 @@ type Config struct {
 	// rechargement automatique du modèle (voir llm.Client.Parallel). 0 = non
 	// transmis (défaut du serveur).
 	LLMParallel int
+	// LLMCacheRAMMiB : plafond (Mio) du cache d'invites en RAM de llama-server,
+	// demandé lors d'un rechargement automatique (voir llm.Client.CacheRAMMiB).
+	// nil = non transmis (défaut du serveur) ; 0 = cache désactivé ; -1 = sans
+	// limite.
+	LLMCacheRAMMiB *int
 	// LLMDisableVision : demande de charger le modèle sans projecteur vision
 	// (voir llm.Client.DisableVision).
 	LLMDisableVision bool
@@ -164,6 +169,12 @@ type Config struct {
 	// internal/ontology) : tool query_ontology, et en mode chat extraction
 	// automatique des concepts après OntologyIdle sans message utilisateur.
 	OntologyEnabled bool
+	// ReasonEnabled : active le moteur de raisonnement Datalog (voir
+	// internal/reason), qui ajoute à chaque demande un plan d'outils.
+	ReasonEnabled bool
+	// ReasonTimeout borne l'appel au LLM qui classe les intentions de la
+	// demande (sans lui, pas de plan pour ce tour).
+	ReasonTimeout time.Duration
 	// OntologyIdle : durée d'inactivité de l'utilisateur déclenchant
 	// l'extraction. 0 = pas d'extraction automatique (la base reste
 	// interrogeable).
@@ -412,6 +423,15 @@ func Load() Config {
 		llmParallel = 1
 	}
 
+	// Vide ou invalide : non transmis. 0 est une vraie valeur (cache désactivé),
+	// d'où le pointeur.
+	var llmCacheRAM *int
+	if v := strings.TrimSpace(getenv("LLM_CACHE_RAM", "")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= -1 {
+			llmCacheRAM = &n
+		}
+	}
+
 	llmMaxRetries, err := strconv.Atoi(getenv("LLM_MAX_RETRIES", "5"))
 	if err != nil || llmMaxRetries < 0 {
 		llmMaxRetries = 5
@@ -483,6 +503,10 @@ func Load() Config {
 	if err != nil {
 		toolsShellNotifyThreshold = 20 * time.Second
 	}
+	reasonTimeout, err := time.ParseDuration(getenv("REASON_TIMEOUT", "20s"))
+	if err != nil || reasonTimeout <= 0 {
+		reasonTimeout = 20 * time.Second
+	}
 	toolsHTTPTimeout, err := time.ParseDuration(getenv("TOOLS_HTTP_TIMEOUT", "20s"))
 	if err != nil || toolsHTTPTimeout <= 0 {
 		toolsHTTPTimeout = 20 * time.Second
@@ -540,6 +564,7 @@ func Load() Config {
 		LLMMaxTokens:     llmMaxTokens,
 		LLMMaxRetries:    llmMaxRetries,
 		LLMParallel:      llmParallel,
+		LLMCacheRAMMiB:   llmCacheRAM,
 		LLMDisableVision: getenvBool("LLM_DISABLE_VISION", true),
 		LLMEnableThinking: func() *bool {
 			if os.Getenv("LLM_ENABLE_THINKING") == "" {
@@ -600,6 +625,8 @@ func Load() Config {
 		WorkspaceDir: getenv("WORKSPACE_DIR", defaultWorkspaceDir()),
 
 		OntologyEnabled: getenvBool("ONTOLOGY_ENABLED", true),
+		ReasonEnabled:   getenvBool("REASON_ENABLED", true),
+		ReasonTimeout:   reasonTimeout,
 		OntologyIdle:    ontologyIdle,
 		CompactIdle:     compactIdle,
 

@@ -1,0 +1,105 @@
+;; Base de capacités du bot : pour chaque outil natif, ce qu'il FOURNIT (états
+;; du monde qu'il permet d'atteindre) et ce qu'il EXIGE au préalable (états
+;; qu'un autre outil doit avoir atteints). C'est la connaissance que le bot a
+;; de lui-même ; elle est chargée dans la base Datalog à chaque raisonnement.
+;;
+;; Accès aux répertoires : read_file, search_files, create_file, edit_file et
+;; edit_json REFUSENT tout répertoire non autorisé (verrou dans le code, voir
+;; tools.DirPermissions) ; ils exigent donc « dir-access », que seul
+;; request_directory_access fournit. Sur un répertoire déjà autorisé (le
+;; workspace, /tmp, ou accordé plus tôt) cet appel est sans effet visible et ne
+;; redemande rien à l'utilisateur. list_dir n'en a pas besoin.
+;;
+;; Seuls les outils réellement proposés au modèle sont candidats (voir la
+;; règle « avail » dans rules.edn) : ce catalogue peut décrire plus d'outils
+;; qu'une session n'en a. Un outil absent d'ici reste connu, avec une
+;; spécification générique (voir catalog.go). Les serveurs MCP et les skills,
+;; connus seulement à l'exécution, sont ajoutés par le code.
+;;
+;;   :tool/cost   0 = quasi gratuit ... 5 = lourd : départage les outils qui
+;;                fournissent le même état (le moins cher est préféré)
+;;   :tool/arg    "paramètre:rubrique" : quelle valeur extraite de la demande par le
+;;                classifieur (rubriques : paths, commands, urls, queries,
+;;                expressions) alimente quel paramètre de l'outil ; le plan
+;;                affiche « outil paramètre=valeur ». Sans valeur extraite,
+;;                l'étape reste sans argument. Rubriques DÉRIVÉES de la nature
+;;                des chemins (voir paths.edn) : files (fichiers existants), dirs
+;;                (dossiers), targets (fichiers existants ou à créer),
+;;                access-dirs (dossiers à autoriser : les dossiers cités et les
+;;                dossiers parents des fichiers).
+;;   :tool/risk   read | write | exec | net | memory (« write » déclenche le
+;;                contrôle final du résultat)
+;;   :tool/alias  noms sous lesquels l'ontologie peut désigner l'outil (le nom
+;;                de l'outil lui-même est toujours un alias)
+;;
+;; États : voir states.edn. Aucun cycle de dépendances (vérifié par la règle
+;; « cyclic » dans rules.edn et par les tests).
+[
+ {:tool/name "read_file"     :tool/kind "builtin" :tool/cost 1 :tool/risk "read"
+  :tool/provides ["file-content"] :tool/needs ["file-path" "dir-access"]
+  :tool/arg ["path:files"]}
+ {:tool/name "load_skill"   :tool/kind "builtin" :tool/cost 0 :tool/risk "read"
+  :tool/provides ["skill-loader"]}
+ ;; list_dir et search_files attendent un DOSSIER : ils reçoivent les chemins dont
+ ;; le code a constaté qu'ils sont des dossiers (rubrique « dirs »).
+ {:tool/name "list_dir"      :tool/kind "builtin" :tool/cost 1 :tool/risk "read"
+  :tool/provides ["dir-listing"] :tool/arg ["path:dirs"]}
+ {:tool/name "search_files"  :tool/kind "builtin" :tool/cost 2 :tool/risk "read"
+  :tool/provides ["path-known" "file-path"] :tool/needs ["dir-access"]
+  :tool/arg ["pattern:queries" "path:dirs"]}
+ {:tool/name "create_file"   :tool/kind "builtin" :tool/cost 2 :tool/risk "write"
+  :tool/provides ["file-created"] :tool/needs ["path-known" "dir-listing" "dir-access"]
+  :tool/arg ["path:targets"]}
+ {:tool/name "edit_file"     :tool/kind "builtin" :tool/cost 2 :tool/risk "write"
+  :tool/provides ["file-modified"] :tool/needs ["file-content" "dir-access"]
+  :tool/arg ["path:files"]}
+ {:tool/name "edit_json"     :tool/kind "builtin" :tool/cost 2 :tool/risk "write"
+  :tool/provides ["json-modified"] :tool/needs ["path-known" "dir-access"]
+  :tool/arg ["path:targets"]}
+ {:tool/name "browser_fetch" :tool/kind "builtin" :tool/cost 3 :tool/risk "net"
+  :tool/provides ["web-content"] :tool/alias ["navigateur" "browser"]
+  :tool/arg ["url:urls"]}
+
+ ;; Couteau suisse : couvre presque tout, mais chaque état a un outil dédié
+ ;; moins cher, qui lui est donc préféré ; il ne prend le relais que si cet
+ ;; outil manque (ou si l'ontologie dit de l'éviter).
+ {:tool/name "run_shell"     :tool/kind "builtin" :tool/cost 4 :tool/risk "exec"
+  :tool/alias ["shell" "bash" "terminal"] :tool/arg ["command:commands"]
+  :tool/provides ["command-result" "file-content" "dir-listing" "path-known"
+                  "web-content" "file-modified" "file-created" "number" "file-path"]}
+ {:tool/name "run_claude"    :tool/kind "builtin" :tool/cost 5 :tool/risk "exec"
+  :tool/provides ["code-change"] :tool/alias ["claude" "claude code"]}
+ {:tool/name "math"          :tool/kind "builtin" :tool/cost 1 :tool/risk "read"
+  :tool/provides ["number"] :tool/alias ["calculatrice"]
+  :tool/arg ["expression:expressions"]}
+ {:tool/name "request_directory_access" :tool/kind "builtin" :tool/cost 1 :tool/risk "read"
+  :tool/provides ["dir-access"] :tool/arg ["directory:access-dirs"]}
+
+ ;; Répondre directement : présenter un contenu (synthèse, rapport, explication)
+ ;; dans la conversation — le REPL, ou le mail en mode mail — SANS fichier. Ce
+ ;; n'est pas un outil du registre : toujours disponible (voir catalog.go), au
+ ;; coût nul, donc toujours préféré à create_file pour présenter un contenu
+ ;; (create_file ne fournit que « file-created »).
+ {:tool/name "reply" :tool/kind "reply" :tool/cost 0 :tool/risk "none"
+  :tool/provides ["content-presented"]}
+
+ ;; Ontologie (mémoire long terme).
+ {:tool/name "query_ontology"  :tool/kind "builtin" :tool/cost 1 :tool/risk "memory"
+  :tool/provides ["concept-info"] :tool/alias ["ontologie" "memoire"]}
+ {:tool/name "add_note"        :tool/kind "builtin" :tool/cost 1 :tool/risk "memory"
+  :tool/provides ["memory-updated"]}
+ {:tool/name "add_concept"     :tool/kind "builtin" :tool/cost 2 :tool/risk "memory"
+  :tool/provides ["memory-updated"]}
+ {:tool/name "update_concept"  :tool/kind "builtin" :tool/cost 2 :tool/risk "memory"
+  :tool/provides ["concept-edited"]}
+ {:tool/name "delete_concept"  :tool/kind "builtin" :tool/cost 3 :tool/risk "memory"
+  :tool/provides ["concept-edited"]}
+ {:tool/name "update_relation" :tool/kind "builtin" :tool/cost 2 :tool/risk "memory"
+  :tool/provides ["concept-edited"]}
+ {:tool/name "delete_relation" :tool/kind "builtin" :tool/cost 3 :tool/risk "memory"
+  :tool/provides ["concept-edited"]}
+ {:tool/name "confirm_relation" :tool/kind "builtin" :tool/cost 2 :tool/risk "memory"
+  :tool/provides ["concept-edited"]}
+ {:tool/name "infirm_relation" :tool/kind "builtin" :tool/cost 2 :tool/risk "memory"
+  :tool/provides ["concept-edited"]}
+]

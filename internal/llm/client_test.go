@@ -319,3 +319,39 @@ func TestThinkSplitterOrphanClose(t *testing.T) {
 		t.Fatalf("cas normal altéré: %q / %q", reason.String(), content.String())
 	}
 }
+
+// cache_ram n'est envoyé à /load que s'il est configuré, et 0 (cache
+// désactivé) est bien transmis, contrairement à une valeur absente.
+func TestLoadSendsCacheRAMOnlyWhenSet(t *testing.T) {
+	two, zero := 2048, 0
+	for _, c := range []struct {
+		name string
+		val  *int
+		want any // nil = clé absente
+	}{
+		{"non défini", nil, nil},
+		{"2048", &two, float64(2048)},
+		{"0 = désactivé", &zero, float64(0)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var body map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			defer srv.Close()
+			client := New(srv.URL+"/v1", "", "org/modele")
+			client.CacheRAMMiB = c.val
+			if err := client.tryLoadModel(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			got, present := body["cache_ram"]
+			if c.want == nil && present {
+				t.Errorf("cache_ram = %v, attendu absent", got)
+			}
+			if c.want != nil && got != c.want {
+				t.Errorf("cache_ram = %v, attendu %v", got, c.want)
+			}
+		})
+	}
+}

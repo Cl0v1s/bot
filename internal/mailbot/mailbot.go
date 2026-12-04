@@ -19,6 +19,7 @@ import (
 	"bot/internal/llm"
 	"bot/internal/mdfmt"
 	"bot/internal/ontology"
+	"bot/internal/reason"
 	"bot/internal/smtpclient"
 	"bot/internal/tools"
 )
@@ -451,10 +452,19 @@ func handleMessage(ctx context.Context, client *llm.Client, ic *imapclient.Clien
 	if !opts.Tools.Empty() {
 		// Les appels d'outils et leurs résultats sont journalisés à part,
 		// nettement séparés du texte de la réponse envoyée par mail.
-		reply, _, err = agent.Run(ctx, client, conv, opts.Tools, opts.AgentMaxSteps, opts.AgentMaxConsecutiveShellFailures, false, func(e agent.Event) {
+		planLog := &agent.PlanLog{}
+		var calls []reason.ExecutedCall
+		reply, _, err = agent.Run(agent.WithPlanLog(agent.WithRecalled(ctx, recalled), planLog), client, conv, opts.Tools, opts.AgentMaxSteps, opts.AgentMaxConsecutiveShellFailures, false, func(e agent.Event) {
 			accesses.handle(e)
+			if e.Kind == agent.EventToolCall {
+				calls = append(calls, reason.ExecutedCall{Tool: e.Tool, Args: e.Args})
+			}
 			log.Print(strings.TrimRight(e.Format(), "\n"))
 		})
+		// Bilan : le plan produit confronté aux appels réellement faits.
+		if plans := planLog.Results(); len(plans) > 0 {
+			log.Print("mailbot: " + reason.Compare(plans, calls).Text())
+		}
 		if err != nil {
 			conv.Messages = saved
 			return opts.handleLLMFailure(ctx, ic, seq, parsed, senderAddr, fmt.Errorf("agent LLM: %w", err))
