@@ -40,7 +40,7 @@ func TestListDirEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
-	if out != "[répertoire vide]" {
+	if out != "[empty directory]" {
 		t.Fatalf("out = %q", out)
 	}
 }
@@ -81,7 +81,7 @@ func TestListDirRejectsRelativePath(t *testing.T) {
 	if err == nil {
 		t.Fatalf("attendu une erreur pour un chemin relatif")
 	}
-	if !strings.Contains(err.Error(), "absolu") {
+	if !strings.Contains(err.Error(), "absolute") {
 		t.Fatalf("erreur = %q, attendu qu'elle mentionne le caractère absolu requis", err.Error())
 	}
 }

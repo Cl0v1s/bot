@@ -41,6 +41,12 @@ type Input struct {
 	SkillsRead []string       // noms des skills déjà lues dans la conversation
 	Recalled   []string       // concepts de l'ontologie rappelés pour cette demande
 	SkillText  string         // instructions des skills déjà chargées (voir Background.Skills)
+	// KeepBase : garde la base de faits ouverte (Result.Session) pour que le modèle
+	// l'interroge pendant le tour ; l'appelant doit alors la fermer (Session.Close).
+	KeepBase bool
+	// Previous : session du plan précédent, dont les faits du modèle et les
+	// observations sont rejoués dans la nouvelle.
+	Previous *Session
 }
 
 // Engine raisonne sur des demandes. Store (optionnel) fournit le voisinage
@@ -57,6 +63,12 @@ type Engine struct {
 	// kindUnknown). Nil : observation réelle du système de fichiers (existence
 	// et type seulement, jamais le contenu). Remplaçable pour les tests.
 	Stat func(path string) string
+	// Seed : états posés comme objectifs dès le départ, avant toute classification
+	// (ex. « concept-info » : seul query_ontology est alors appelable).
+	Seed []string
+	// Always : outils appelables en permanence, qu'ils soient dans le plan ou non
+	// (ex. les outils de l'ontologie).
+	Always []string
 }
 
 // New retourne un moteur adossé à store (nil accepté).
@@ -102,6 +114,9 @@ func (e *Engine) Reason(ctx context.Context, in Input) (res *Result, err error) 
 	deriveSlots(intents.Args, kinds)
 	feats := extractFeatures(caps, in, intents)
 	feats.PathKinds = kinds
+	for _, st := range e.Seed {
+		feats.Goals = append(feats.Goals, baseGoal{State: st, Why: "seed: consult the memory first"})
+	}
 	var procErr error
 	if ex, ok := e.Classifier.(ProcedureExtractor); ok && strings.TrimSpace(in.SkillText) != "" {
 		specs := procedureTools(in.Tools)
@@ -114,11 +129,18 @@ func (e *Engine) Reason(ctx context.Context, in Input) (res *Result, err error) 
 	if err != nil {
 		return nil, err
 	}
-	defer k.Close()
 	res, err = k.solve(caps, feats, onto)
 	if res != nil && procErr != nil {
 		res.ProcedureErr = procErr.Error()
 	}
+	if err == nil && in.KeepBase {
+		sess := newSession(k, caps, feats, onto, e.Stat)
+		sess.always = e.Always
+		sess.Inherit(in.Previous)
+		res.Session = sess
+		return res, nil
+	}
+	k.Close()
 	return res, err
 }
 
@@ -126,7 +148,7 @@ func (e *Engine) Reason(ctx context.Context, in Input) (res *Result, err error) 
 func procedureTools(tools []ToolSpec) []ToolSpec {
 	var out []ToolSpec
 	for _, t := range tools {
-		if t.Name != replyTool && t.Name != "load_skill" {
+		if t.Name != replyTool && t.Name != "load_skill" && !IsFactTool(t.Name) {
 			out = append(out, t)
 		}
 	}

@@ -43,7 +43,7 @@ func TestFormatDirectContext(t *testing.T) {
 	if !strings.Contains(got, "!echo hi\nhi") {
 		t.Errorf("got %q", got)
 	}
-	if !strings.Contains(formatDirectContext("!x", "", nil), "aucune sortie") {
+	if !strings.Contains(formatDirectContext("!x", "", nil), "no output") {
 		t.Error("sortie vide non signalée")
 	}
 }

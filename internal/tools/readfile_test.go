@@ -64,7 +64,7 @@ func TestReadFilePaginatesByLineNumber(t *testing.T) {
 	if !strings.HasPrefix(first, "l1\nl2\nl3\n") {
 		t.Fatalf("premier appel = %q, attendu qu'il commence par les lignes 1-3", first)
 	}
-	if !strings.Contains(first, "suite disponible avec offset=4") {
+	if !strings.Contains(first, "more available with offset=4") {
 		t.Fatalf("premier appel = %q, attendu la suite à l'offset 4 (ligne), pas un offset en octets", first)
 	}
 
@@ -72,15 +72,15 @@ func TestReadFilePaginatesByLineNumber(t *testing.T) {
 	if !strings.HasPrefix(second, "l4\nl5\nl6\n") {
 		t.Fatalf("second appel (offset=4) = %q, attendu qu'il reprenne à la ligne 4", second)
 	}
-	if !strings.Contains(second, "suite disponible avec offset=7") {
+	if !strings.Contains(second, "more available with offset=7") {
 		t.Fatalf("second appel = %q, attendu la suite à l'offset 7", second)
 	}
 
 	last := callReadFile(t, tool, path, 10, 3)
-	if !strings.Contains(last, "l10") || strings.Contains(last, "suite disponible") {
+	if !strings.Contains(last, "l10") || strings.Contains(last, "more available") {
 		t.Fatalf("dernier appel (offset=10) = %q, attendu la dernière ligne sans \"suite disponible\"", last)
 	}
-	if !strings.Contains(last, "fin du fichier atteinte") {
+	if !strings.Contains(last, "end of file reached") {
 		t.Fatalf("dernier appel = %q, attendu la mention de fin de fichier", last)
 	}
 }
@@ -90,7 +90,7 @@ func TestReadFilePaginatesByLineNumber(t *testing.T) {
 func TestReadFileOffsetPastEndOfFile(t *testing.T) {
 	tool, path := newReadableFile(t, "l1\nl2\nl3")
 	got := callReadFile(t, tool, path, 100, 0)
-	if !strings.Contains(got, "3 ligne(s)") || !strings.Contains(got, "offset 100 au-delà de la fin") {
+	if !strings.Contains(got, "3 line(s)") || !strings.Contains(got, "offset 100 is past the end") {
 		t.Fatalf("got %q, attendu une mention du nombre de lignes et de l'offset demandé", got)
 	}
 }
@@ -98,8 +98,8 @@ func TestReadFileOffsetPastEndOfFile(t *testing.T) {
 func TestReadFileEmptyFile(t *testing.T) {
 	tool, path := newReadableFile(t, "")
 	got := callReadFile(t, tool, path, 0, 0)
-	if got != "[fichier vide]" {
-		t.Fatalf("got %q, want %q", got, "[fichier vide]")
+	if got != "[empty file]" {
+		t.Fatalf("got %q, want %q", got, "[empty file]")
 	}
 }
 
@@ -149,7 +149,7 @@ func TestReadFileRejectsRelativePath(t *testing.T) {
 	if err == nil {
 		t.Fatalf("attendu une erreur pour un chemin relatif")
 	}
-	if !strings.Contains(err.Error(), "absolu") {
+	if !strings.Contains(err.Error(), "absolute") {
 		t.Fatalf("erreur = %q, attendu qu'elle mentionne le caractère absolu requis", err.Error())
 	}
 }
@@ -189,7 +189,7 @@ func TestReadFileRejectsBinaryFile(t *testing.T) {
 	if err == nil {
 		t.Fatalf("attendu une erreur pour un fichier binaire")
 	}
-	if !strings.Contains(err.Error(), "binaire") {
+	if !strings.Contains(err.Error(), "binary") {
 		t.Fatalf("erreur = %q, attendu qu'elle mentionne le caractère binaire du fichier", err.Error())
 	}
 }
@@ -224,7 +224,7 @@ func TestReadFileSearchReturnsOnlyMatchingLinesWithContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
-	if !strings.Contains(got, "2 correspondance(s)") {
+	if !strings.Contains(got, "2 match(es)") {
 		t.Fatalf("got %q, attendu 2 correspondances", got)
 	}
 	if !strings.Contains(got, "3> TARGET ici") {
@@ -252,7 +252,7 @@ func TestReadFileSearchMergesOverlappingContext(t *testing.T) {
 	}
 	// Un seul bloc "--- lignes 1-5 ---" attendu (les deux fenêtres de
 	// contexte [1-3] et [3-5] se chevauchent sur la ligne 3).
-	if strings.Count(got, "--- lignes") != 1 {
+	if strings.Count(got, "--- lines") != 1 {
 		t.Fatalf("got %q, attendu un seul passage fusionné, pas deux", got)
 	}
 }
@@ -264,7 +264,7 @@ func TestReadFileSearchNoMatchIsNotAnError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Call: %v (une absence de résultat ne doit pas être une erreur)", err)
 	}
-	if !strings.Contains(got, "0 correspondance") {
+	if !strings.Contains(got, "0 matches") {
 		t.Fatalf("got %q, attendu une mention explicite de 0 correspondance", got)
 	}
 }
@@ -286,7 +286,7 @@ func TestReadFileSearchRejectsCombinationWithOffset(t *testing.T) {
 	if err == nil {
 		t.Fatal("attendu une erreur pour la combinaison search+offset")
 	}
-	if !strings.Contains(err.Error(), "mutuellement exclusifs") {
+	if !strings.Contains(err.Error(), "mutually exclusive") {
 		t.Fatalf("erreur = %q, attendu qu'elle mentionne l'incompatibilité", err.Error())
 	}
 }

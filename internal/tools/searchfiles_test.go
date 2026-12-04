@@ -54,7 +54,7 @@ func TestSearchFilesNameAndContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "[nom] sub/\n[nom] sub/b.txt\nsub/b.txt:2: TODO: autre"
+	want := "[name] sub/\n[name] sub/b.txt\nsub/b.txt:2: TODO: autre"
 	if out != want {
 		t.Fatalf("got %q want %q", out, want)
 	}
@@ -73,11 +73,11 @@ func TestSearchFilesErrors(t *testing.T) {
 		}
 	}
 	out, _ := tool.Call(ctx, fmt.Sprintf(`{"path":%q,"pattern":"zzzz"}`, dir))
-	if out != "[aucun résultat]" {
+	if out != "[no results]" {
 		t.Fatalf("got %q", out)
 	}
 	out, _ = tool.Call(ctx, fmt.Sprintf(`{"path":%q,"pattern":"TODO","max_results":1}`, dir))
-	if !strings.Contains(out, "tronqué") {
+	if !strings.Contains(out, "truncated") {
 		t.Fatalf("troncature attendue: %q", out)
 	}
 }
@@ -138,7 +138,7 @@ func TestSearchFilesTruncatesInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out, "f00.txt:1: hit\nf01.txt:1: hit\nf02.txt:1: hit\n[... tronqué") {
+	if !strings.HasPrefix(out, "f00.txt:1: hit\nf01.txt:1: hit\nf02.txt:1: hit\n[... truncated") {
 		t.Fatalf("got %q", out)
 	}
 }

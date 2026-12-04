@@ -13,9 +13,9 @@ import (
 // sera vu au nettoyage suivant.
 const maxJudged = 20
 
-const judgeSystemPrompt = `Tu arbitres des doublons dans un graphe de connaissances. Pour chaque paire numérotée (A, B), dis si A et B désignent EXACTEMENT le même concept (même personne, même outil, même projet...) ou deux concepts distincts, même proches (ex: "Synapse" et "Synapse Medicine" peuvent être distincts : un projet et son organisation ; "React" et "React Native" le sont). Dans le doute, réponds false. Si c'est le même, "keep" désigne le nom le plus canonique ("A" ou "B").
+const judgeSystemPrompt = `You arbitrate duplicates in a knowledge graph. For each numbered pair (A, B), say whether A and B designate EXACTLY the same concept (same person, same tool, same project...) or two distinct concepts, even close ones (e.g. "Synapse" and "Synapse Medicine" may be distinct: a project and its organization; "React" and "React Native" are). When in doubt, answer false. If they are the same, "keep" designates the most canonical name ("A" or "B").
 
-Réponds UNIQUEMENT par un objet JSON, sans texte autour : {"decisions":[{"n":1,"same":true,"keep":"A"}]}`
+Respond ONLY with a JSON object, with no surrounding text: {"decisions":[{"n":1,"same":true,"keep":"A"}]}`
 
 // judgeSchema contraint la sortie de l'arbitrage (response_format).
 var judgeSchema = json.RawMessage(`{
@@ -64,7 +64,7 @@ func (d *Distiller) JudgeCandidates(ctx context.Context, cands []Candidate) ([]M
 	// streamée continue de générer et retarde la requête de l'utilisateur.
 	msg, _, err := client.ChatJSONStream(ctx, []llm.Message{
 		{Role: "system", Content: judgeSystemPrompt},
-		{Role: "user", Content: b.String() + "\nProduis l'objet JSON."},
+		{Role: "user", Content: b.String() + "\nProduce the JSON object."},
 	}, "judgment", judgeSchema)
 	if err != nil {
 		return nil, fmt.Errorf("arbitrage: %w", err)

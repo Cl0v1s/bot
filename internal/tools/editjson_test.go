@@ -69,11 +69,11 @@ func TestEditJSONLimits(t *testing.T) {
 	tool := &EditJSONTool{Perms: perms, MaxValueBytes: 20}
 	p := dir + "/x.json"
 	_, err := tool.Call(context.Background(), `{"path":"`+p+`","op":"set","pointer":"","value":{"a":"0123456789012345678901234"}}`)
-	if err == nil || !strings.Contains(err.Error(), "trop volumineux") {
+	if err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Fatalf("plafond non appliqué: %v", err)
 	}
 	_, err = tool.Call(context.Background(), `{"path":"`+p+`","op":"set","pointer":"","value":{"a":[1,2,`)
-	if err == nil || !strings.Contains(err.Error(), "tronqués") {
+	if err == nil || !strings.Contains(err.Error(), "truncated") {
 		t.Fatalf("troncature non détectée: %v", err)
 	}
 	if _, serr := os.Stat(p); serr == nil {

@@ -41,17 +41,17 @@ type SearchFilesTool struct {
 func (t *SearchFilesTool) Name() string { return "search_files" }
 
 func (t *SearchFilesTool) Description() string {
-	return "Cherche un motif (expression régulière RE2/Go, ex: \"TODO|FIXME\", \"(?i)config\") récursivement sous un répertoire autorisé (voir request_directory_access) : à la fois dans les NOMS de fichiers/répertoires (résultats « [nom] chemin », le motif est testé sur le chemin relatif) et dans leur CONTENU (résultats « chemin:ligne: texte »). \"glob\" restreint les fichiers examinés (ex: \"*.go\"). Ignore .git, node_modules, fichiers binaires/trop gros et liens symboliques. À PRÉFÉRER à des list_dir successifs ou à run_shell find/grep pour retrouver un fichier (par nom) ou un symbole/texte (par contenu) : un seul appel remplace toute l'exploration. Plus économe en contexte que de lire des fichiers un par un."
+	return "Search for a pattern (RE2/Go regular expression, e.g. \"TODO|FIXME\", \"(?i)config\") recursively under an authorized directory (see request_directory_access): both in file/directory NAMES (results \"[name] path\", the pattern is tested against the relative path) and in their CONTENT (results \"path:line: text\"). \"glob\" restricts the files examined (e.g. \"*.go\"). Ignores .git, node_modules, binary/oversized files and symbolic links. PREFER it to successive list_dir calls or to run_shell find/grep to locate a file (by name) or a symbol/text (by content): a single call replaces the whole exploration. More context-efficient than reading files one by one."
 }
 
 func (t *SearchFilesTool) ParametersSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"path": {"type": "string", "description": "Chemin ABSOLU du répertoire racine de la recherche, dans un répertoire déjà autorisé."},
-			"pattern": {"type": "string", "description": "Motif à chercher (expression régulière RE2/Go). Préfixe \"(?i)\" pour ignorer la casse."},
-			"glob": {"type": "string", "description": "Optionnel : ne considère que les fichiers dont le NOM de base correspond à ce glob (ex: \"*.go\", \"*.md\")."},
-			"max_results": {"type": "integer", "minimum": 1, "description": "Nombre max de résultats (défaut 100, plafonné par la limite interne)."}
+			"path": {"type": "string", "description": "ABSOLUTE path of the root directory of the search, in an already authorized directory."},
+			"pattern": {"type": "string", "description": "Pattern to search for (RE2/Go regular expression). Prefix \"(?i)\" to ignore case."},
+			"glob": {"type": "string", "description": "Optional: only consider files whose base NAME matches this glob (e.g. \"*.go\", \"*.md\")."},
+			"max_results": {"type": "integer", "minimum": 1, "description": "Maximum number of results (default 100, capped by the internal limit)."}
 		},
 		"required": ["path", "pattern"],
 		"additionalProperties": false
@@ -73,34 +73,34 @@ func (t *SearchFilesTool) Call(ctx context.Context, argsJSON string) (string, er
 		return "", err
 	}
 	if args.Path == "" {
-		return "", fmt.Errorf(`paramètre "path" requis`)
+		return "", fmt.Errorf(`parameter "path" required`)
 	}
 	if args.Pattern == "" {
-		return "", fmt.Errorf(`paramètre "pattern" requis`)
+		return "", fmt.Errorf(`parameter "pattern" required`)
 	}
 	args.Path = cleanModelPath(args.Path)
 	if err := requireAbsolutePath("path", args.Path); err != nil {
 		return "", err
 	}
 	if args.MaxResults < 0 {
-		return "", fmt.Errorf(`paramètre "max_results" invalide : doit être positif`)
+		return "", fmt.Errorf(`invalid parameter "max_results": must be positive`)
 	}
 	if args.Glob != "" {
 		if _, err := filepath.Match(args.Glob, "x"); err != nil {
-			return "", fmt.Errorf(`paramètre "glob" invalide : %w`, err)
+			return "", fmt.Errorf(`invalid parameter "glob": %w`, err)
 		}
 	}
 	re, err := regexp.Compile(args.Pattern)
 	if err != nil {
-		return "", fmt.Errorf(`paramètre "pattern" invalide (syntaxe RE2/Go) : %w`, err)
+		return "", fmt.Errorf(`invalid parameter "pattern" (RE2/Go syntax): %w`, err)
 	}
 	if t.Perms == nil {
-		return "", fmt.Errorf("accès refusé : aucune permission configurée")
+		return "", fmt.Errorf("access denied: no permission configured")
 	}
 
 	root, err := canonicalPath(args.Path)
 	if err != nil {
-		return "", fmt.Errorf("chemin invalide %q: %w", args.Path, err)
+		return "", fmt.Errorf("invalid path %q: %w", args.Path, err)
 	}
 	if err := checkNotProtected(root); err != nil {
 		return "", err
@@ -110,10 +110,10 @@ func (t *SearchFilesTool) Call(ctx context.Context, argsJSON string) (string, er
 		return "", fmt.Errorf("%q: %w", args.Path, err)
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("%q n'est pas un répertoire : pour chercher dans un seul fichier, utilise read_file avec \"search\"", args.Path)
+		return "", fmt.Errorf("%q is not a directory: to search within a single file, use read_file with \"search\"", args.Path)
 	}
 	if !t.Perms.checkAccess(root, false) {
-		return "", fmt.Errorf(`accès refusé : le répertoire %q n'est pas autorisé. Utilise l'outil "request_directory_access" pour demander l'accès à l'utilisateur avant de réessayer.`, root)
+		return "", fmt.Errorf(`access denied: directory %q is not authorized. Use the "request_directory_access" tool to ask the user for access before retrying.`, root)
 	}
 
 	maxResults := t.MaxResults
@@ -192,7 +192,7 @@ func (t *SearchFilesTool) Call(ctx context.Context, argsJSON string) (string, er
 		return nil
 	})
 	if walkErr != nil && walkErr != fs.SkipAll {
-		return "", fmt.Errorf("parcours de %q: %w", root, walkErr)
+		return "", fmt.Errorf("walking %q: %w", root, walkErr)
 	}
 
 	// Phase 2 : lecture du contenu en parallèle (le coût dominant), puis
@@ -305,7 +305,7 @@ merge:
 			if c.isDir {
 				shown += "/"
 			}
-			if !emit("[nom] " + shown) {
+			if !emit("[name] " + shown) {
 				break
 			}
 		}
@@ -318,20 +318,20 @@ merge:
 	stop.Store(true)
 	wg.Wait()
 	if cerr := ctx.Err(); cerr != nil {
-		return "", fmt.Errorf("parcours de %q: %w", root, cerr)
+		return "", fmt.Errorf("walking %q: %w", root, cerr)
 	}
 
 	if results == 0 {
-		msg := "[aucun résultat]"
+		msg := "[no results]"
 		if capped {
-			msg += fmt.Sprintf(" (recherche interrompue après %d entrées parcourues)", maxFiles)
+			msg += fmt.Sprintf(" (search interrupted after %d entries scanned)", maxFiles)
 		}
 		return msg, nil
 	}
 	if truncated {
-		fmt.Fprintf(&out, "[... tronqué à %d résultats : affine le motif, le glob ou le répertoire ...]\n", maxResults)
+		fmt.Fprintf(&out, "[... truncated to %d results: refine the pattern, the glob or the directory ...]\n", maxResults)
 	} else if capped {
-		fmt.Fprintf(&out, "[... recherche interrompue après %d entrées parcourues ...]\n", maxFiles)
+		fmt.Fprintf(&out, "[... search interrupted after %d entries scanned ...]\n", maxFiles)
 	}
 	return strings.TrimRight(out.String(), "\n"), nil
 }

@@ -27,25 +27,25 @@ type dangerousShellPattern struct {
 // vraie protection reste de ne jamais exposer ce tool à un contexte non
 // supervisé (voir README : run_shell n'est jamais proposé en mode mail).
 var segmentPatterns = []dangerousShellPattern{
-	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?rm\s+(\S+\s+)*-\w*r\w*f\w*(\s|$)`), "rm récursif et forcé (-rf)"},
-	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?rm\s+(\S+\s+)*-\w*f\w*r\w*(\s|$)`), "rm récursif et forcé (-fr)"},
-	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?rm\s+.*--recursive\b.*--force\b`), "rm récursif et forcé (--recursive --force)"},
-	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?rm\s+.*--force\b.*--recursive\b`), "rm récursif et forcé (--force --recursive)"},
-	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?rm\s+(\S+\s+)*-\w*f\w*(\s|$)`), "rm forcé (-f)"},
-	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?rm\s+.*--force\b`), "rm forcé (--force)"},
-	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?mkfs(\.\w+)?\b`), "formatage de disque (mkfs)"},
-	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?dd\s+.*\bof=`), "écriture disque brute (dd)"},
-	{regexp.MustCompile(`(?i)>\s*/dev/(sd|nvme|hd|disk)\w*`), "écriture directe sur un périphérique disque"},
+	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?rm\s+(\S+\s+)*-\w*r\w*f\w*(\s|$)`), "recursive forced rm (-rf)"},
+	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?rm\s+(\S+\s+)*-\w*f\w*r\w*(\s|$)`), "recursive forced rm (-fr)"},
+	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?rm\s+.*--recursive\b.*--force\b`), "recursive forced rm (--recursive --force)"},
+	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?rm\s+.*--force\b.*--recursive\b`), "recursive forced rm (--force --recursive)"},
+	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?rm\s+(\S+\s+)*-\w*f\w*(\s|$)`), "forced rm (-f)"},
+	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?rm\s+.*--force\b`), "forced rm (--force)"},
+	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?mkfs(\.\w+)?\b`), "disk formatting (mkfs)"},
+	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?dd\s+.*\bof=`), "raw disk write (dd)"},
+	{regexp.MustCompile(`(?i)>\s*/dev/(sd|nvme|hd|disk)\w*`), "direct write to a disk device"},
 	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?wipefs\b`), "effacement de partition (wipefs)"},
-	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?shred\b`), "effacement sécurisé irréversible (shred)"},
-	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?(shutdown|reboot|halt|poweroff)\b`), "arrêt/redémarrage de la machine"},
+	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?shred\b`), "irreversible secure erase (shred)"},
+	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?(shutdown|reboot|halt|poweroff)\b`), "machine shutdown/reboot"},
 }
 
 // wholeCommandPatterns : motifs vérifiés sur la commande complète, non
 // segmentée (typiquement parce qu'ils contiennent eux-mêmes des séparateurs
 // comme `|`).
 var wholeCommandPatterns = []dangerousShellPattern{
-	{regexp.MustCompile(`:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:`), "bombe fork"},
+	{regexp.MustCompile(`:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:`), "fork bomb"},
 }
 
 // checkDangerousShellCommand retourne (true, libellé, segment fautif) dès
@@ -108,9 +108,9 @@ func isRecursivePermissionChangeOnRoot(seg string) (bool, string) {
 
 	if recursive && root {
 		if cmd == "chown" {
-			return true, "changement récursif du propriétaire à la racine du système"
+			return true, "recursive ownership change at the system root"
 		}
-		return true, "changement récursif des droits à la racine du système"
+		return true, "recursive permission change at the system root"
 	}
 	return false, ""
 }

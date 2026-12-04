@@ -18,8 +18,8 @@ var testTools = []ToolSpec{
 	{Name: "edit_file"}, {Name: "edit_json"}, {Name: "browser_fetch"}, {Name: "run_shell"},
 	{Name: "run_claude"}, {Name: "math"}, {Name: "request_directory_access"}, {Name: "query_ontology"}, {Name: "add_note"},
 	{Name: "update_concept"},
-	{Name: "mcp_slack_post", Description: `[serveur MCP "slack"] poste un message`},
-	{Name: "mcp_slack_read", Description: `[serveur MCP "slack"] lit un canal`},
+	{Name: "mcp_slack_post", Description: `[MCP server "slack"] poste un message`},
+	{Name: "mcp_slack_read", Description: `[MCP server "slack"] lit un canal`},
 }
 
 // fake : un classifieur qui répond ce que le LLM répondrait pour la demande.
@@ -484,7 +484,7 @@ func TestSkillsChosenByClassifier(t *testing.T) {
 func TestReportIsPresentedNotWritten(t *testing.T) {
 	r := reasonOn(t, Input{Prompt: "fais-moi un rapport"}, fake("present"))
 	b := r.Block()
-	if !strings.Contains(b, "n'écris AUCUN fichier") || !strings.Contains(b, "contenu présenté dans la conversation") {
+	if !strings.Contains(b, "write NO file") || !strings.Contains(b, "content presented in the conversation") {
 		t.Errorf("bloc : %s", b)
 	}
 	for _, s := range r.Steps {
@@ -743,8 +743,8 @@ func TestProcedureShapesPlan(t *testing.T) {
 	r := reasonOn(t, Input{Prompt: "fais mon rapport d'hier", Tools: tools, SkillText: procSkill}, c)
 	b := r.Block()
 	for _, want := range []string{
-		"run_shell command=/w/skills/rapport/fetch.sh as_real_user=true white_list=true — prescrit par la skill",
-		"mcp_slack_slack_search_public filters=from:<@U1> keywords=[] — prescrit par la skill",
+		"run_shell command=/w/skills/rapport/fetch.sh as_real_user=true white_list=true — prescribed by the skill",
+		"mcp_slack_slack_search_public filters=from:<@U1> keywords=[] — prescribed by the skill",
 	} {
 		if !strings.Contains(b, want) {
 			t.Errorf("%q manque :\n%s", want, b)
@@ -753,7 +753,7 @@ func TestProcedureShapesPlan(t *testing.T) {
 	if strings.Contains(b, "read_file") || strings.Contains(b, "search_files") {
 		t.Errorf("les étapes génériques sans argument doivent disparaître :\n%s", b)
 	}
-	if !strings.HasSuffix(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(b), "[FIN DU PLAN]")), "n'écris AUCUN fichier pour présenter ce contenu") {
+	if !strings.HasSuffix(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(b), "[END OF PLAN]")), "write NO file to present this content") {
 		t.Errorf("la réponse directe doit rester la dernière étape :\n%s", b)
 	}
 	if !strings.Contains(r.Explain(), "Procédure extraite des skills lues : 2 appel(s)") {
@@ -826,7 +826,7 @@ func TestDeriveSlots(t *testing.T) {
 func TestBranchFile(t *testing.T) {
 	r := planWithFS(t, "lis /w/a.txt", map[string]string{"/w/a.txt": kindFile}, fake("read").withArgs("paths", "/w/a.txt"))
 	b := r.Block()
-	for _, want := range []string{"/w/a.txt : fichier existant", "request_directory_access directory=/w", "read_file path=/w/a.txt"} {
+	for _, want := range []string{"/w/a.txt : existing file", "request_directory_access directory=/w", "read_file path=/w/a.txt"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("%q manque :\n%s", want, b)
 		}
@@ -842,7 +842,7 @@ func TestBranchDirectory(t *testing.T) {
 	r := planWithFS(t, "trouve dans /w/jdr les notes qui parlent d'Items", map[string]string{"/w/jdr": kindDir}, c)
 	b := r.Block()
 	eq(t, toolNames(r), []string{"request_directory_access", "search_files", "read_file", "reply"})
-	for _, want := range []string{"/w/jdr : dossier", "request_directory_access directory=/w/jdr", "search_files path=/w/jdr pattern=Items"} {
+	for _, want := range []string{"/w/jdr : directory", "request_directory_access directory=/w/jdr", "search_files path=/w/jdr pattern=Items"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("%q manque :\n%s", want, b)
 		}
@@ -856,7 +856,7 @@ func TestBranchDirectory(t *testing.T) {
 func TestBranchMissing(t *testing.T) {
 	r := planWithFS(t, "lis /w/absent.txt", map[string]string{}, fake("read").withArgs("paths", "/w/absent.txt"))
 	eq(t, toolNames(r), []string{"request_directory_access", "search_files", "read_file"})
-	if !strings.Contains(r.Block(), "/w/absent.txt : n'existe pas") || strings.Contains(r.Block(), "read_file path=/w/absent.txt") {
+	if !strings.Contains(r.Block(), "/w/absent.txt : does not exist") || strings.Contains(r.Block(), "read_file path=/w/absent.txt") {
 		t.Errorf("plan :\n%s", r.Block())
 	}
 }
@@ -867,7 +867,7 @@ func TestBranchCreateOnExistingFile(t *testing.T) {
 	r := planWithFS(t, "crée le fichier /w/notes.txt", map[string]string{"/w/notes.txt": kindFile}, fake("create").withArgs("paths", "/w/notes.txt"))
 	got := toolNames(r)
 	eq(t, got, []string{"request_directory_access", "read_file", "edit_file"})
-	if !strings.Contains(r.Block(), "existe déjà") || strings.Contains(r.Block(), "create_file path=") {
+	if !strings.Contains(r.Block(), "already exists") || strings.Contains(r.Block(), "create_file path=") {
 		t.Errorf("plan :\n%s", r.Block())
 	}
 }
@@ -895,7 +895,7 @@ func TestBranchCreateInDirectory(t *testing.T) {
 // La nature des chemins est aussi visible dans la trace /plan.
 func TestExplainShowsPathKinds(t *testing.T) {
 	r := planWithFS(t, "lis /w/a.txt", map[string]string{"/w/a.txt": kindFile}, fake("read").withArgs("paths", "/w/a.txt"))
-	if !strings.Contains(r.Explain(), "Nature des chemins cités : /w/a.txt : fichier existant") {
+	if !strings.Contains(r.Explain(), "Nature des chemins cités : /w/a.txt : existing file") {
 		t.Errorf("Explain :\n%s", r.Explain())
 	}
 }

@@ -26,7 +26,7 @@ func openRegularFile(path string) (*os.File, error) {
 	}
 	if !info.Mode().IsRegular() {
 		f.Close()
-		return nil, fmt.Errorf("%q n'est pas un fichier régulier (FIFO, périphérique, socket...)", path)
+		return nil, fmt.Errorf("%q is not a regular file (FIFO, device, socket...)", path)
 	}
 	return f, nil
 }

@@ -40,6 +40,16 @@
   :tool/arg ["path:files"]}
  {:tool/name "load_skill"   :tool/kind "builtin" :tool/cost 0 :tool/risk "read"
   :tool/provides ["skill-loader"]}
+ ;; Base de faits ouverte au modèle (voir session.go) : jamais planifiés, ce
+ ;; sont des outils d'interrogation, pas des moyens d'atteindre un objectif.
+ {:tool/name "schema" :tool/kind "builtin" :tool/cost 0 :tool/risk "read"
+  :tool/provides ["fact-base"]}
+ {:tool/name "assert" :tool/kind "builtin" :tool/cost 0 :tool/risk "read"
+  :tool/provides ["fact-base"]}
+ {:tool/name "query"  :tool/kind "builtin" :tool/cost 0 :tool/risk "read"
+  :tool/provides ["fact-base"]}
+ {:tool/name "explain" :tool/kind "builtin" :tool/cost 0 :tool/risk "read"
+  :tool/provides ["fact-base"]}
  ;; list_dir et search_files attendent un DOSSIER : ils reçoivent les chemins dont
  ;; le code a constaté qu'ils sont des dossiers (rubrique « dirs »).
  {:tool/name "list_dir"      :tool/kind "builtin" :tool/cost 1 :tool/risk "read"
@@ -93,11 +103,11 @@
  {:tool/name "update_concept"  :tool/kind "builtin" :tool/cost 2 :tool/risk "memory"
   :tool/provides ["concept-edited"]}
  {:tool/name "delete_concept"  :tool/kind "builtin" :tool/cost 3 :tool/risk "memory"
-  :tool/provides ["concept-edited"]}
+  :tool/provides ["concept-deleted"]}
  {:tool/name "update_relation" :tool/kind "builtin" :tool/cost 2 :tool/risk "memory"
   :tool/provides ["concept-edited"]}
  {:tool/name "delete_relation" :tool/kind "builtin" :tool/cost 3 :tool/risk "memory"
-  :tool/provides ["concept-edited"]}
+  :tool/provides ["relation-deleted"]}
  {:tool/name "confirm_relation" :tool/kind "builtin" :tool/cost 2 :tool/risk "memory"
   :tool/provides ["concept-edited"]}
  {:tool/name "infirm_relation" :tool/kind "builtin" :tool/cost 2 :tool/risk "memory"

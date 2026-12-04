@@ -36,7 +36,8 @@
 [(visit ?c) (visit ?n) [?x :dt/id ?n] [?x :dt/test ?t] (not (test-holds ?t)) [?x :dt/no ?c]]
 [(tree-goal ?g ?why) (visit ?n) [?x :dt/id ?n] [?x :dt/goal ?g] [?x :dt/why ?why]]
 [(goal ?g ?why) (tree-goal ?g ?why)]
-[(goal ?g ?why) [?x :goal/state ?g] [?x :goal/why ?why]]
+[(goal-dropped ?x) [?x :goal/dropped ?d]]
+[(goal ?g ?why) [?x :goal/state ?g] [?x :goal/why ?why] (not (goal-dropped ?x))]
 
 ;; ---------------------------------------------------------------------------
 ;; 2. Outils disponibles et contexte issu de l'ontologie. link/related :

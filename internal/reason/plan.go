@@ -29,6 +29,9 @@ type StepArg struct{ Param, Value string }
 
 // Result : ce que le raisonnement conclut.
 type Result struct {
+	// Session : la base de faits ouverte au modèle (Input.KeepBase), sinon nil.
+	Session *Session
+
 	Features []string
 	Args     map[string][]string // valeurs extraites de la demande (vérifiées)
 	// PathKinds : nature observée des chemins cités (fichier, dossier...).
@@ -209,21 +212,21 @@ func (s Step) line(r *Result) string {
 	var b strings.Builder
 	switch s.Kind {
 	case "reply":
-		b.WriteString("réponds directement dans ta réponse finale (affichée dans la conversation) : n'écris AUCUN fichier pour présenter ce contenu")
+		b.WriteString("answer directly in your final reply (displayed in the conversation): write NO file to present this content")
 		return b.String()
 	case "procedure":
 		b.WriteString(s.Tool)
 		for _, a := range s.Args {
 			b.WriteString(" " + a.Param + "=" + quoteArg(a.Value))
 		}
-		b.WriteString(" — prescrit par la skill")
+		b.WriteString(" — prescribed by the skill")
 		return b.String()
 	case "skill":
 		name := strings.TrimPrefix(s.Tool, "skill:")
 		if s.Path == "" {
-			b.WriteString("load_skill name=" + name + " (skill « " + name + " » : charge-la, applique-la ; le plan sera reconstruit d'après ses instructions)")
+			b.WriteString("load_skill name=" + name + " (skill \"" + name + "\": load it, apply it; the plan will be rebuilt from its instructions)")
 		} else {
-			b.WriteString("read_file " + s.Path + " (skill « " + name + " » : lis-la et applique-la)")
+			b.WriteString("read_file " + s.Path + " (skill \"" + name + "\": read it and apply it)")
 		}
 	default:
 		b.WriteString(s.Tool)
@@ -231,9 +234,9 @@ func (s Step) line(r *Result) string {
 			b.WriteString(" " + a.Param + "=" + quoteArg(a.Value))
 		}
 	}
-	b.WriteString(" — pour : " + r.labelList(s.Serves))
+	b.WriteString(" — for: " + r.labelList(s.Serves))
 	if len(s.After) > 0 {
-		b.WriteString(" (après : " + strings.Join(s.After, ", ") + ")")
+		b.WriteString(" (after: " + strings.Join(s.After, ", ") + ")")
 	}
 	return b.String()
 }
@@ -249,32 +252,40 @@ func (r *Result) Block() string {
 	}
 	var b strings.Builder
 	b.WriteString(ontology.PlanStart + "\n")
-	b.WriteString("Plan indicatif déduit par ton moteur de règles à partir de la demande, de tes outils/skills et de ta mémoire. L'utilisateur ne l'a pas écrit et ne le voit pas : ne le lui attribue pas. Suis-le sauf si la situation réelle l'infirme (vérifie, adapte).\n")
+	b.WriteString("Indicative plan deduced by your rule engine from the request, your tools/skills and your memory. The user did not write it and cannot see it: do not attribute it to them. Follow it unless the real situation contradicts it (check, adapt).\n")
+	if r.Session != nil {
+		b.WriteString("How to proceed: the tools of the steps below UNLOCK as you go (→ in the progress view = the one to call). Call it directly, with its usual parameters; those the base already knows (cited path…) are filled in if you omit them. A tool called too early or outside the plan is refused, with the list of what is unlocked. A search with no result or an empty directory does not count as done: retry it with other parameters. The plan may be incomplete: if the request needs something it does not cover (list a directory, read a file, search the web…), add the missing goal with assert (goals=[{state:\"dir-listing\", why:\"…\"}]; a goal is a world STATE listed by schema, never a tool name) BEFORE concluding or saying you cannot; the base will deduce the steps. Do not re-set goals already listed. schema describes the vocabulary and the states, query queries the base.\n")
+	}
+	if r.Session != nil {
+		if g, err := r.Session.Gate(); err == nil {
+			b.WriteString("Tools callable now: " + strings.Join(append(append([]string(nil), g.Unlocked...), "schema", "assert", "query"), ", ") + ". The others unlock as the steps are done.\n")
+		}
+	}
 	if len(r.PathKinds) > 0 {
-		b.WriteString("Chemins cités (nature constatée) :\n")
+		b.WriteString("Cited paths (observed nature):\n")
 		for _, p := range sortedPaths(r.PathKinds) {
 			b.WriteString("- " + quoteArg(p) + " : " + kindLabels[r.PathKinds[p]] + pathAdvice(r.PathKinds[p]) + "\n")
 		}
 	}
-	b.WriteString("Objectifs :\n")
+	b.WriteString("Goals:\n")
 	for _, g := range r.Goals {
 		b.WriteString("- " + r.label(g.State) + " (" + g.Why + ")\n")
 	}
-	b.WriteString("Étapes, dans cet ordre :\n")
+	b.WriteString("Steps, in this order:\n")
 	for i, s := range r.Steps {
 		fmt.Fprintf(&b, "%d. %s\n", i+1, s.line(r))
 	}
 	if r.Verify {
-		b.WriteString("Puis : contrôle final de l'effet réel (relis le fichier modifié, relance le test).\n")
+		b.WriteString("Then: final check of the real effect (re-read the modified file, rerun the test).\n")
 	}
 	if len(r.Unmet) > 0 {
-		b.WriteString("Sans outil disponible pour : " + r.labelList(r.Unmet) + " — dis-le à l'utilisateur plutôt que d'improviser.\n")
+		b.WriteString("No tool available for: " + r.labelList(r.Unmet) + " — tell the user rather than improvise.\n")
 	}
 	if len(r.Prefer) > 0 {
-		b.WriteString("D'après ta mémoire, préfère : " + strings.Join(r.Prefer, ", ") + ".\n")
+		b.WriteString("According to your memory, prefer: " + strings.Join(r.Prefer, ", ") + ".\n")
 	}
 	if len(r.Avoid) > 0 {
-		b.WriteString("D'après ta mémoire, évite : " + strings.Join(r.Avoid, ", ") + ".\n")
+		b.WriteString("According to your memory, avoid: " + strings.Join(r.Avoid, ", ") + ".\n")
 	}
 	b.WriteString(ontology.PlanEnd)
 	return b.String()
@@ -296,7 +307,7 @@ func (r *Result) Explain() string {
 	}
 	b.WriteString("Arguments extraits (vérifiés dans la demande et la mémoire) : " + r.argsSummary() + "\n")
 	b.WriteString("Arbre de décision, nœuds parcourus : " + orNone(strings.Join(r.Visited, ", ")) + "\n")
-	b.WriteString("Objectifs :\n")
+	b.WriteString("Goals:\n")
 	for _, g := range r.Goals {
 		b.WriteString("  - " + g.State + " : " + g.Why + "\n")
 	}
@@ -526,11 +537,11 @@ func mergeProcedure(steps []Step, proc []Call) []Step {
 func pathAdvice(kind string) string {
 	switch kind {
 	case kindDir:
-		return " (à lister ou fouiller, pas à lire comme un fichier)"
+		return " (to list or explore, not to read as a file)"
 	case kindMissing:
-		return " (rien à lire : le chercher, ou le créer si tel est le but)"
+		return " (nothing to read: search for it, or create it if that is the goal)"
 	case kindFile:
-		return " (à lire ou modifier, pas à recréer)"
+		return " (to read or modify, not to recreate)"
 	}
 	return ""
 }

@@ -40,6 +40,10 @@ type PlanLog struct {
 	mu      sync.Mutex
 	entries []string
 	results []*reason.Result
+
+	// Explicabilité (reason.Session.Explain) : conservés d'un tour à l'autre.
+	traces      []string // journal d'événements des derniers tours (le plus récent en dernier)
+	lastExplain string   // explication complète du dernier tour (objectifs, étapes, événements)
 }
 
 // Reset vide le journal (début d'un tour).
@@ -84,6 +88,42 @@ func (l *PlanLog) add(label string, res *reason.Result) {
 	l.entries = append(l.entries, text)
 	l.results = append(l.results, res)
 	l.mu.Unlock()
+}
+
+// saveTurn enregistre l'explication et le journal du tour qui se termine.
+func (l *PlanLog) saveTurn(explain, trace string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lastExplain = explain
+	if strings.TrimSpace(trace) != "" {
+		l.traces = append(l.traces, trace)
+		if len(l.traces) > 5 {
+			l.traces = l.traces[len(l.traces)-5:]
+		}
+	}
+}
+
+// Explanation : l'explication complète du dernier tour ("" s'il n'y en a pas).
+func (l *PlanLog) Explanation() string {
+	if l == nil {
+		return ""
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lastExplain
+}
+
+// PastTraces : les journaux d'événements des tours précédents.
+func (l *PlanLog) PastTraces() []string {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.traces...)
 }
 
 type planLogCtxKey struct{}
@@ -143,14 +183,28 @@ func planFor(ctx context.Context, eng *reason.Engine, registry *tools.Registry, 
 			read = append(read, sk.Name)
 		}
 	}
-	return eng.Reason(ctx, reason.Input{
+	// Dans un tour (Run), la base de faits reste ouverte au modèle : on la garde
+	// et on y rejoue ce qu'il y avait posé avant la reconstruction du plan.
+	ref := tools.DatalogRefFrom(ctx)
+	prev, _ := ref.Get().(*reason.Session)
+	res, err := eng.Reason(ctx, reason.Input{
 		Prompt:     ontology.StripRecall(prompt),
 		Tools:      ToolSpecs(registry),
 		Skills:     all,
 		SkillsRead: read,
 		SkillText:  loadedSkillText(all, read),
 		Recalled:   recalledFromContext(ctx),
+		KeepBase:   ref != nil,
+		Previous:   prev,
 	})
+	if err == nil && res != nil && res.Session != nil {
+		res.Session.SetPast(planLogFrom(ctx).PastTraces())
+		ref.Set(res.Session)
+		prev.Close()
+		res.Session.Update() // pose la référence de l'avancement
+
+	}
+	return res, err
 }
 
 // PlanFor est planFor pour une demande isolée (commande /plan) : aucune

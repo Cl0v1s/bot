@@ -421,7 +421,7 @@ func handleMessage(ctx context.Context, client *llm.Client, ic *imapclient.Clien
 
 	body := parsed.Body
 	if opts.MaxBodyChars > 0 && len(body) > opts.MaxBodyChars {
-		body = truncateUTF8(body, opts.MaxBodyChars) + "\n[... contenu tronqué ...]"
+		body = truncateUTF8(body, opts.MaxBodyChars) + "\n[... content truncated ...]"
 	}
 
 	// Volontairement aucun framing ni métadonnée (pas de "De:"/"Sujet:", pas
@@ -461,7 +461,11 @@ func handleMessage(ctx context.Context, client *llm.Client, ic *imapclient.Clien
 			}
 			log.Print(strings.TrimRight(e.Format(), "\n"))
 		})
-		// Bilan : le plan produit confronté aux appels réellement faits.
+		// Bilan : d'abord l'explication du tour (objectifs et leur origine, étapes,
+		// événements dans l'ordre), puis le plan confronté aux appels réellement faits.
+		if text := planLog.Explanation(); text != "" {
+			log.Print("mailbot: explication du tour :\n" + text)
+		}
 		if plans := planLog.Results(); len(plans) > 0 {
 			log.Print("mailbot: " + reason.Compare(plans, calls).Text())
 		}

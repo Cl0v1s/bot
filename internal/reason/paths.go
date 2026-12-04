@@ -22,10 +22,10 @@ const (
 )
 
 var kindLabels = map[string]string{
-	kindFile:    "fichier existant",
-	kindDir:     "dossier",
-	kindMissing: "n'existe pas",
-	kindUnknown: "nature non vérifiée",
+	kindFile:    "existing file",
+	kindDir:     "directory",
+	kindMissing: "does not exist",
+	kindUnknown: "nature not verified",
 }
 
 // osPathKind observe le chemin : existence et type seulement (os.Stat), jamais

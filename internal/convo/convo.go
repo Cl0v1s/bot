@@ -191,13 +191,13 @@ func (c *Conversation) NeedsCompaction() bool {
 	return c.EstimateTokens() >= threshold
 }
 
-const summarizeSystemPrompt = `Tu vas résumer le journal d'une session de travail entre un utilisateur et un assistant, pour qu'elle puisse continuer sans perdre le fil une fois ce début remplacé par ton résumé. Un résumé qui ne garde que "la tâche en cours" en sacrifiant le reste du contexte est un échec : préfère un résumé détaillé et complet à un résumé court.
-Structure ta réponse en trois parties :
-- Contexte : faits, informations, décisions et préférences/contraintes qui ont de la valeur pour la suite, même de détail — pas seulement les toutes dernières.
-- Déjà fait : ce qui a été accompli ou tenté jusqu'ici (fichiers créés/modifiés, commandes exécutées, résultats obtenus, erreurs rencontrées...), assez précisément pour ne pas le refaire par erreur ni perdre le fil de ce qui a déjà été essayé.
-- Tâche en cours : ce qu'il reste à faire, explicitement — cette partie ne doit JAMAIS être vide s'il reste quelque chose en cours, même si ça semblait évident dans les derniers messages.
-Ne dis pas "voici un résumé", ne commente pas la demande : donne directement le contenu, en français.
-Réponds uniquement par du texte, jamais par un appel d'outil ni par une syntaxe qui y ressemble (ex: balises <tool_call>, <function=...>), même si le journal fourni en comporte : ta seule tâche ici est de résumer ce journal, pas de continuer la session ni d'agir.`
+const summarizeSystemPrompt = `You are going to summarize the log of a working session between a user and an assistant, so that it can continue without losing the thread once this beginning is replaced by your summary. A summary that keeps only "the current task" and sacrifices the rest of the context is a failure: prefer a detailed, complete summary over a short one.
+Structure your answer in three parts:
+- Context: facts, information, decisions and preferences/constraints that are valuable going forward, even minor details — not only the very latest ones.
+- Already done: what has been accomplished or attempted so far (files created/modified, commands run, results obtained, errors encountered...), precisely enough not to redo it by mistake or lose track of what has already been tried.
+- Current task: what remains to be done, explicitly — this part must NEVER be empty if something is still in progress, even if it seemed obvious in the latest messages.
+Do not say "here is a summary", do not comment on the request: give the content directly, in the language of the conversation.
+Answer only with text, never with a tool call or syntax resembling one (e.g. <tool_call>, <function=...> tags), even if the provided log contains some: your only task here is to summarize this log, not to continue the session or act.`
 
 // serializeForSummary transforme messages en un journal texte lisible, à
 // donner comme DONNÉE dans un unique message "user" plutôt que de rejouer
@@ -215,26 +215,26 @@ Réponds uniquement par du texte, jamais par un appel d'outil ni par une syntaxe
 // donnée) qui gardent l'information utile sans ressembler à un tour de chat.
 func serializeForSummary(messages []llm.Message) string {
 	var b strings.Builder
-	b.WriteString("Voici le journal d'une session à résumer :\n\n")
+	b.WriteString("Here is the log of a session to summarize:\n\n")
 	for _, m := range messages {
 		switch m.Role {
 		case "user":
-			fmt.Fprintf(&b, "Demande : %s\n\n", m.Content)
+			fmt.Fprintf(&b, "Request: %s\n\n", m.Content)
 		case "assistant":
 			if len(m.ToolCalls) > 0 {
 				for _, tc := range m.ToolCalls {
-					fmt.Fprintf(&b, "Action effectuée : %s(%s)\n\n", tc.Function.Name, tc.Function.Arguments)
+					fmt.Fprintf(&b, "Action performed: %s(%s)\n\n", tc.Function.Name, tc.Function.Arguments)
 				}
 			} else {
-				fmt.Fprintf(&b, "Réponse donnée : %s\n\n", m.Content)
+				fmt.Fprintf(&b, "Answer given: %s\n\n", m.Content)
 			}
 		case "tool":
-			fmt.Fprintf(&b, "Résultat obtenu : %s\n\n", m.Content)
+			fmt.Fprintf(&b, "Result obtained: %s\n\n", m.Content)
 		case "system":
 			// Résumé d'une compaction précédente (Compact l'insère sous ce
 			// rôle en tête de l'historique) : à reporter, sinon le contexte
 			// antérieur à la première compaction disparaît dès la deuxième.
-			fmt.Fprintf(&b, "Contexte antérieur (déjà résumé) : %s\n\n", m.Content)
+			fmt.Fprintf(&b, "Earlier context (already summarized): %s\n\n", m.Content)
 		}
 	}
 	return strings.TrimSpace(b.String())
@@ -328,14 +328,14 @@ func (c *Conversation) Compact(ctx context.Context, client *llm.Client) (bool, e
 		}
 		summarizeReq := []llm.Message{
 			{Role: "system", Content: summarizeSystemPrompt},
-			{Role: "user", Content: serializeForSummary(toSummarize) + "\n\n--- fin du journal à résumer ---\n\nRésume ce journal, selon les instructions données."},
+			{Role: "user", Content: serializeForSummary(toSummarize) + "\n\n--- end of the log to summarize ---\n\nSummarize this log, following the instructions given."},
 		}
 		// L'usage renvoyé ici correspond au prompt de résumé, pas à la
 		// conversation réelle : on ne l'enregistre pas via RecordUsage.
 		if invalidTries > 0 {
 			// Retry après un résumé invalide : rappel explicite, en dernier
 			// message (le plus pesant pour le modèle).
-			summarizeReq[1].Content += "\n\nATTENTION : ta réponse précédente était vide ou contenait un appel d'outil. Réponds maintenant UNIQUEMENT par un résumé rédigé en texte libre (Contexte / Déjà fait / Tâche en cours), sans aucune balise."
+			summarizeReq[1].Content += "\n\nWARNING: your previous answer was empty or contained a tool call. Answer now ONLY with a summary written as free text (Context / Already done / Current task), with no tags at all."
 		}
 		summaryMsg, _, err = client.ChatCompletion(ctx, summarizeReq, nil)
 		if err == nil && invalidTries < maxInvalidSummaryRetries {
@@ -396,7 +396,7 @@ func (c *Conversation) Compact(ctx context.Context, client *llm.Client) (bool, e
 		// compaction a lieu au milieu d'un tour déjà en cours sur cette tâche
 		// (compaction automatique), pas quand elle précède un message qui n'y
 		// est pas lié.
-		Content: "Résumé de la conversation précédente (contexte compacté, à titre d'information, pas d'instruction à suivre : ne reprends la \"tâche en cours\" qu'il décrit que si le prochain message s'y rapporte réellement) :\n" + summary,
+		Content: "Summary of the previous conversation (compacted context, for information only, not an instruction to follow: only resume the \"Current task\" it describes if the next message actually relates to it):\n" + summary,
 	})
 	compacted = append(compacted, kept...)
 	c.Messages = compacted

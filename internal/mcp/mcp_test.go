@@ -131,7 +131,7 @@ func TestParseConfig(t *testing.T) {
 func TestTruncateResult(t *testing.T) {
 	s := strings.Repeat("é", maxResultBytes)
 	got := truncateResult(s)
-	if !utf8.ValidString(got) || len(got) > maxResultBytes+50 || !strings.Contains(got, "tronqué") {
+	if !utf8.ValidString(got) || len(got) > maxResultBytes+50 || !strings.Contains(got, "truncated") {
 		t.Fatalf("troncature invalide: len=%d", len(got))
 	}
 	if truncateResult("court") != "court" {

@@ -219,6 +219,10 @@ func newKB(caps []capability, feats Features, onto ontology.Facts) (*kb, error) 
 		for _, s := range c.Provides {
 			add(e, ":tool/provides", s)
 			if lbl := dynamicLabel(s); lbl != s {
+				// Sans liste de skills dans le prompt, c'est le schéma qui les décrit.
+				if c.Kind == "skill" && strings.TrimSpace(c.Desc) != "" {
+					lbl += " — " + firstLine(c.Desc)
+				}
 				st := datalog.NewIdentity("state:" + s)
 				add(st, ":state/name", s)
 				add(st, ":state/label", lbl)

@@ -89,7 +89,7 @@ func Compare(plans []*Result, calls []ExecutedCall) Comparison {
 				}
 			}
 		}
-		if !announced {
+		if !announced && !IsFactTool(call.Tool) {
 			c.Extra = append(c.Extra, call)
 		}
 	}

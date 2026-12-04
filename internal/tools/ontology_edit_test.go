@@ -73,14 +73,14 @@ func TestConfirmInfirmRelation(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, _ := s.Describe(ctx, "A", 1, "")
-	if !strings.Contains(out, "[infirmée]") {
+	if !strings.Contains(out, "[refuted]") {
 		t.Errorf("describe=%q", out)
 	}
 	if _, err := (NewConfirmRelationTool(s)).Call(ctx, rel); err != nil {
 		t.Fatal(err)
 	}
 	out, _ = s.Describe(ctx, "A", 1, "")
-	if strings.Contains(out, "[infirmée]") || !strings.Contains(out, "[confiance 100%]") {
+	if strings.Contains(out, "[refuted]") || !strings.Contains(out, "[confidence 100%]") {
 		t.Errorf("après confirmation: %q", out)
 	}
 }
@@ -93,10 +93,10 @@ func TestAddConceptTool(t *testing.T) {
 	}
 	defer s.Close()
 	tool := &AddConceptTool{s}
-	if out, err := tool.Call(ctx, `{"name":"Rust","type":"Outil","description":"langage"}`); err != nil || !strings.Contains(out, "ajouté") {
+	if out, err := tool.Call(ctx, `{"name":"Rust","type":"Outil","description":"langage"}`); err != nil || !strings.Contains(out, "added") {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
-	if out, err := tool.Call(ctx, `{"name":"rust"}`); err != nil || !strings.Contains(out, "existait") {
+	if out, err := tool.Call(ctx, `{"name":"rust"}`); err != nil || !strings.Contains(out, "already existed") {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
 	if _, err := tool.Call(ctx, `{"name":" "}`); err == nil {

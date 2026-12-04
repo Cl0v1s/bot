@@ -85,7 +85,7 @@ func extractFeatures(caps []capability, in Input, intents *Intents) Features {
 		if read[s.Name] {
 			f.Known = append(f.Known, "skill:"+s.Name)
 		}
-		f.Goals = append(f.Goals, baseGoal{State: "skill:" + s.Name, Why: "la demande relève de la skill « " + s.Name + " »"})
+		f.Goals = append(f.Goals, baseGoal{State: "skill:" + s.Name, Why: "the request falls under the skill \"" + s.Name + "\""})
 	}
 
 	// Serveurs MCP et outils inconnus du catalogue.
@@ -96,9 +96,9 @@ func extractFeatures(caps []capability, in Input, intents *Intents) Features {
 		switch c.Kind {
 		case "mcp":
 			f.Set["has-service"] = true
-			f.Goals = append(f.Goals, baseGoal{State: c.Provides[0], Why: "la demande relève du service « " + strings.TrimSuffix(strings.TrimPrefix(c.Name, "mcp_"), "_*") + " »"})
+			f.Goals = append(f.Goals, baseGoal{State: c.Provides[0], Why: "the request falls under the service \"" + strings.TrimSuffix(strings.TrimPrefix(c.Name, "mcp_"), "_*") + "\""})
 		case "tool":
-			f.Goals = append(f.Goals, baseGoal{State: c.Provides[0], Why: "la demande relève de l'outil « " + c.Name + " »"})
+			f.Goals = append(f.Goals, baseGoal{State: c.Provides[0], Why: "the request falls under the tool \"" + c.Name + "\""})
 		}
 	}
 	return f

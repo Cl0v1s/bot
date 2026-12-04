@@ -25,21 +25,22 @@ const (
 	maxExtractionTokens = 8192
 )
 
-const extractionSystemPrompt = `Tu es un module d'extraction de connaissances. À partir d'un extrait de conversation entre un utilisateur et un assistant, tu identifies les CONCEPTS durables et les LIENS entre eux, pour alimenter un graphe de connaissances.
+const extractionSystemPrompt = `You are a knowledge-extraction module. From an excerpt of a conversation between a user and an assistant, you identify the durable CONCEPTS and the LINKS between them, to feed a knowledge graph.
 
-Concepts à retenir : personnes et rôles, organisations, projets, outils/logiciels/serveurs, technologies, méthodes, lieux, décisions, préférences de l'utilisateur, notions de son domaine. Chacun a un nom court et canonique, un type (un mot : Personne, Organisation, Projet, Outil, Technologie, Methode, Lieu, Decision, Preference, Notion...) et une description d'une phrase au plus.
+Concepts to keep: people and roles, organizations, projects, tools/software/servers, technologies, methods, places, decisions, user preferences, notions from their domain. Each has a short canonical name, a type (one word: Person, Organization, Project, Tool, Technology, Method, Place, Decision, Preference, Notion...) and a description of at most one sentence.
 
-Liens : triplets source -> relation -> cible entre deux concepts, relation en verbe/groupe verbal court (ex: "appartient à", "utilise", "est une sous-catégorie de", "travaille sur", "dépend de", "héberge", "préfère"). Utilise "est une sous-catégorie de" pour les hiérarchies (React -> Framework Frontend).
+Links: source -> relation -> target triplets between two concepts, the relation being a short verb or verb phrase (e.g. "belongs to", "uses", "is a subcategory of", "works on", "depends on", "hosts", "prefers"). Use "is a subcategory of" for hierarchies (React -> Frontend Framework).
 
-Notes : informations DURABLES sur un concept que sa description et ses liens ne disent pas — préférence de l'utilisateur, contrainte à respecter systématiquement, correction qu'il fait au comportement de l'assistant, règle de travail, précision qui servira dans une conversation future sans rapport avec celle-ci. Chaque note est rattachée à un concept (nom EXACT d'un concept de "entities" ou déjà connu), en UNE phrase autonome, compréhensible sans le contexte de la conversation. Elles viennent de ce que l'UTILISATEUR dit ou demande, jamais de ce que l'assistant affirme. Jamais : le contenu ou le déroulé de la tâche en cours, un résultat ponctuel, ce qui est déjà dit par une description ou un lien, ni le doublon d'une note déjà existante. Quand une note existante (liste fournie, avec son id « nX ») est contredite ou mise à jour par l'extrait, propose la nouvelle note avec l'id de l'ancienne dans "supersedes" ; sinon "supersedes" est vide. Le cas normal est AUCUNE note.
+Notes: DURABLE information about a concept that its description and links do not convey — a user preference, a constraint to follow systematically, a correction the user makes to the assistant's behavior, a working rule, a detail that will be useful in a future conversation unrelated to this one. Each note is attached to a concept (the EXACT name of a concept in "entities" or an already known one), in ONE self-contained sentence, understandable without the context of the conversation. They come from what the USER says or asks, never from what the assistant claims. Never: the content or progress of the current task, a one-off result, what a description or link already says, nor a duplicate of an existing note. When an existing note (list provided, with its id "nX") is contradicted or updated by the excerpt, propose the new note with the old one's id in "supersedes"; otherwise "supersedes" is empty. The normal case is NO note.
 
-Règles :
-- Ne retiens que ce qui est dit ou clairement établi dans l'extrait, jamais d'invention. Ignore le bavardage, les détails éphémères (une commande ponctuelle, une erreur passagère) et les chemins de fichiers temporaires.
-- Réutilise EXACTEMENT le nom d'un concept déjà connu (liste fournie) quand c'est le même, plutôt que d'en créer une variante.
-- Les noms de source/cible d'une relation doivent désigner des concepts de "entities" ou des concepts déjà connus.
-- Si rien ne mérite d'être retenu, renvoie des listes vides.
+Rules:
+- Only keep what is said or clearly established in the excerpt, never invent. Ignore chit-chat, ephemeral details (a one-off command, a transient error) and temporary file paths.
+- Reuse EXACTLY the name of an already known concept (list provided) when it is the same one, rather than creating a variant.
+- The source/target names of a relation must designate concepts from "entities" or already known concepts.
+- If nothing deserves to be kept, return empty lists.
+- Write names, descriptions and notes in the language used by the user in the excerpt.
 
-Réponds UNIQUEMENT par un objet JSON, sans texte autour ni bloc de code, de la forme :
+Respond ONLY with a JSON object, with no surrounding text or code block, of the form:
 {"entities":[{"name":"...","type":"...","description":"..."}],"relations":[{"source":"...","relation":"...","target":"..."}],"notes":[{"concept":"...","text":"...","supersedes":["n1"]}]}`
 
 // extractionSchema contraint la sortie de l'extraction (response_format).
@@ -143,14 +144,14 @@ func (d *Distiller) Run(ctx context.Context, messages []llm.Message) (Stats, err
 
 	var known string
 	if names, err := d.Store.KnownNames(ctx, knownNamesInPrompt); err == nil && len(names) > 0 {
-		known = "Concepts déjà connus : " + strings.Join(names, " ; ") + "\n\n"
+		known = "Already known concepts: " + strings.Join(names, " ; ") + "\n\n"
 	}
 	if digest, err := d.Store.activeNotesDigest(ctx); err == nil && digest != "" {
-		known += "Notes actives déjà enregistrées (concept, puis id et texte) :\n" + digest + "\n\n"
+		known += "Active notes already recorded (concept, then id and text):\n" + digest + "\n\n"
 	}
 	req := []llm.Message{
 		{Role: "system", Content: extractionSystemPrompt},
-		{Role: "user", Content: known + "Extrait de conversation :\n\n" + text + "\n\n--- fin de l'extrait ---\n\nProduis l'objet JSON."},
+		{Role: "user", Content: known + "Conversation excerpt:\n\n" + text + "\n\n--- end of excerpt ---\n\nProduce the JSON object."},
 	}
 	// La sortie attendue est un petit objet JSON : borner max_tokens évite
 	// qu'une limite réglée sur toute la fenêtre de contexte (LLM_MAX_TOKENS)

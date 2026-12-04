@@ -39,7 +39,7 @@ type capability struct {
 // replyTool : la capacité « répondre directement » (voir kb/capabilities.edn).
 const replyTool = "reply"
 
-var mcpDesc = regexp.MustCompile(`^\[serveur MCP "([^"]+)"\]`)
+var mcpDesc = regexp.MustCompile(`^\[MCP server "([^"]+)"\]`)
 
 // mcpServer extrait le nom du serveur d'un outil MCP (nommé
 // "mcp_<serveur>_<outil>", voir tools.MCPTool), "" si ce n'en est pas un.
@@ -73,7 +73,7 @@ func buildCapabilities(tools []ToolSpec, sk []skills.Skill) []capability {
 		}
 		out = append(out, c)
 	}
-	out = append(out, capability{Name: replyTool, Kind: "reply", Desc: "répondre directement dans la conversation (REPL ou mail), sans fichier"})
+	out = append(out, capability{Name: replyTool, Kind: "reply", Desc: "answer directly in the conversation (REPL or mail), without a file"})
 	names := make([]string, 0, len(servers))
 	for s := range servers {
 		names = append(names, s)
@@ -84,7 +84,7 @@ func buildCapabilities(tools []ToolSpec, sk []skills.Skill) []capability {
 		sort.Strings(toolNames)
 		out = append(out, capability{
 			Name: "mcp_" + srv + "_*", Kind: "mcp", Dynamic: true,
-			Desc: "outils du serveur MCP " + srv + " (" + strings.Join(toolNames, ", ") + ")",
+			Desc: "tools of the MCP server " + srv + " (" + strings.Join(toolNames, ", ") + ")",
 			Cost: 3, Risk: "net", Provides: []string{"external:" + srv}, Aliases: []string{fold(srv)},
 		})
 	}
@@ -115,9 +115,9 @@ func dynamicLabel(state string) string {
 	case strings.HasPrefix(state, "skill:"):
 		return "instructions de la skill " + strings.TrimPrefix(state, "skill:")
 	case strings.HasPrefix(state, "external:"):
-		return "données du service " + strings.TrimPrefix(state, "external:")
+		return "data from the service " + strings.TrimPrefix(state, "external:")
 	case strings.HasPrefix(state, "tool:"):
-		return "résultat de l'outil " + strings.TrimPrefix(state, "tool:")
+		return "result of the tool " + strings.TrimPrefix(state, "tool:")
 	}
 	return state
 }

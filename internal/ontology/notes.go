@@ -98,7 +98,7 @@ func (s *Store) addNoteLocked(ctx context.Context, concept, text string, superse
 	text = truncateRunes(strings.Join(strings.Fields(text), " "), maxNoteChars)
 	key := entityKey(concept)
 	if text == "" || key == "" {
-		return Note{}, nil, fmt.Errorf("concept et texte de la note requis")
+		return Note{}, nil, fmt.Errorf("concept and note text are required")
 	}
 
 	node, err := s.findByKey(ctx, key)
@@ -107,7 +107,7 @@ func (s *Store) addNoteLocked(ctx context.Context, concept, text string, superse
 	}
 	if node == nil {
 		if len(supersedes) > 0 && !lenient {
-			return Note{}, nil, fmt.Errorf("le concept %q n'existe pas : aucune note à remplacer", cleanName(concept))
+			return Note{}, nil, fmt.Errorf("concept %q does not exist: no note to replace", cleanName(concept))
 		}
 		id, _, err := s.upsertEntity(ctx, concept, "", "", time.Now().UTC().Format(time.RFC3339))
 		if err != nil {
@@ -149,7 +149,7 @@ func (s *Store) addNoteLocked(ctx context.Context, concept, text string, superse
 					if !n.Active() && lenient {
 						found = false // ignoré
 					} else if !n.Active() {
-						return Note{}, nil, fmt.Errorf("la note %s de %q est déjà remplacée (par %s)", id, node.Name, n.SupersededBy)
+						return Note{}, nil, fmt.Errorf("note %s of %q is already superseded (by %s)", id, node.Name, n.SupersededBy)
 					}
 				}
 			}
@@ -157,7 +157,7 @@ func (s *Store) addNoteLocked(ctx context.Context, concept, text string, superse
 				continue
 			}
 			if !found {
-				return Note{}, nil, fmt.Errorf("note %q inconnue pour le concept %q", id, node.Name)
+				return Note{}, nil, fmt.Errorf("unknown note %q for concept %q", id, node.Name)
 			}
 			replace[id] = true
 		}
@@ -174,7 +174,7 @@ func (s *Store) addNoteLocked(ctx context.Context, concept, text string, superse
 			}
 		}
 		if !dropped {
-			return Note{}, nil, fmt.Errorf("le concept %q a déjà %d notes actives : remplace-en (supersedes) plutôt que d'en ajouter", node.Name, len(notes))
+			return Note{}, nil, fmt.Errorf("concept %q already has %d active notes: supersede one (supersedes) rather than adding another", node.Name, len(notes))
 		}
 	}
 
@@ -266,10 +266,10 @@ func formatActiveNotes(notes []Note, indent string, limit int) []string {
 	act := activeNotes(notes)
 	var lines []string
 	for i := len(act) - 1; i >= 0 && len(lines) < limit; i-- {
-		lines = append(lines, fmt.Sprintf("%snote %s : %s", indent, act[i].ID, act[i].Text))
+		lines = append(lines, fmt.Sprintf("%snote %s: %s", indent, act[i].ID, act[i].Text))
 	}
 	if extra := len(act) - len(lines); extra > 0 {
-		lines = append(lines, fmt.Sprintf("%s(+%d autre(s) note(s))", indent, extra))
+		lines = append(lines, fmt.Sprintf("%s(+%d more note(s))", indent, extra))
 	}
 	return lines
 }

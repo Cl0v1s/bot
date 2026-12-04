@@ -57,7 +57,7 @@ func TestShellDefaultTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
-	want := fmt.Sprintf("[commande interrompue après %s (timeout)]", 200*time.Millisecond)
+	want := fmt.Sprintf("[command interrupted after %s (timeout)]", 200*time.Millisecond)
 	if !strings.Contains(out, want) {
 		t.Fatalf("sortie = %q, attendu contenant %q", out, want)
 	}
@@ -106,7 +106,7 @@ func TestShellTimeoutSecondsOverridesDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
-	want := "[commande interrompue après 1s (timeout)]"
+	want := "[command interrupted after 1s (timeout)]"
 	if !strings.Contains(out, want) {
 		t.Fatalf("sortie = %q, attendu contenant %q (timeout_seconds ignoré ?)", out, want)
 	}
@@ -121,7 +121,7 @@ func TestShellTimeoutSecondsClampedToMax(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
-	want := fmt.Sprintf("[commande interrompue après %s (timeout)]", 500*time.Millisecond)
+	want := fmt.Sprintf("[command interrupted after %s (timeout)]", 500*time.Millisecond)
 	if !strings.Contains(out, want) {
 		t.Fatalf("sortie = %q, attendu contenant %q (plafond MaxTimeout non appliqué ?)", out, want)
 	}
@@ -215,7 +215,7 @@ func TestShellAsRealUserFailsWithoutConfirmCallback(t *testing.T) {
 	if err == nil {
 		t.Fatal("attendu une erreur (ConfirmRealUser non configuré)")
 	}
-	if !strings.Contains(err.Error(), "shell interactif") {
+	if !strings.Contains(err.Error(), "interactive shell") {
 		t.Fatalf("erreur = %q, attendu qu'elle mentionne l'absence de shell interactif accessible", err.Error())
 	}
 }
@@ -225,10 +225,10 @@ func TestShellAsRealUserFailsWithoutConfirmCallback(t *testing.T) {
 // modèle le sache AVANT d'essayer, pas seulement après un échec.
 func TestShellDescriptionReflectsUnavailableRealUser(t *testing.T) {
 	tool := &ShellTool{Sandboxed: true} // ConfirmRealUser laissé nil
-	if !strings.Contains(tool.Description(), "shell interactif") {
+	if !strings.Contains(tool.Description(), "interactive shell") {
 		t.Fatalf("Description() = %q, attendu qu'elle mentionne l'indisponibilité (shell interactif)", tool.Description())
 	}
-	if !strings.Contains(string(tool.ParametersSchema()), "INDISPONIBLE") {
+	if !strings.Contains(string(tool.ParametersSchema()), "UNAVAILABLE") {
 		t.Fatalf("ParametersSchema() = %s, attendu qu'il mentionne l'indisponibilité", tool.ParametersSchema())
 	}
 }
@@ -245,7 +245,7 @@ func TestShellAsRealUserFailsWhenConfirmationDenied(t *testing.T) {
 	if err == nil {
 		t.Fatal("attendu une erreur (confirmation refusée)")
 	}
-	if !strings.Contains(err.Error(), "refusée") {
+	if !strings.Contains(err.Error(), "refused") {
 		t.Fatalf("erreur = %q, attendu qu'elle mentionne le refus", err.Error())
 	}
 }

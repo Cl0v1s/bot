@@ -20,10 +20,10 @@ const (
 	// RecallStart / RecallEnd délimitent le bloc ajouté au message. Utilisés
 	// aussi par StripRecall, pour que ce bloc ne soit jamais pris pour un
 	// propos de l'utilisateur (extraction ontologique, détection de skills).
-	RecallStart = "[MÉMOIRE — ceci n'est PAS un message de l'utilisateur]"
-	RecallEnd   = "[FIN DE LA MÉMOIRE]"
+	RecallStart = "[MEMORY — this is NOT a message from the user]"
+	RecallEnd   = "[END OF MEMORY]"
 
-	recallIntro = "Notes issues de TA mémoire (base de connaissances construite à partir de tes conversations passées), ajoutées automatiquement parce que le message ci-dessus mentionne : %s. L'utilisateur ne les a pas écrites et ne les voit pas : ne les lui attribue jamais (« tu m'as dit... ») et n'y réponds pas comme à une demande. Elles peuvent être incomplètes ou périmées : en cas de contradiction, c'est l'utilisateur qui a raison."
+	recallIntro = "Notes from YOUR memory (a knowledge base built from your past conversations), added automatically because the message above mentions: %s. The user did not write them and cannot see them: never attribute them to the user (\"you told me...\") and do not answer them as if they were a request. They may be incomplete or outdated: in case of contradiction, the user is right."
 
 	maxRecallConcepts  = 5
 	maxRecallRelations = 6
@@ -45,7 +45,7 @@ func (s *Store) Annotate(ctx context.Context, text string) string {
 // récupérés dans l'ontologie (nil si rien n'a été ajouté).
 func (s *Store) AnnotateNames(ctx context.Context, text string) (string, []string) {
 	clean := strings.NewReplacer(PasteStart, "", PasteEnd, "").Replace(text)
-	if s == nil {
+	if s == nil || s.NoAutoRecall {
 		return clean, nil
 	}
 	block, names, err := s.recall(ctx, text)
@@ -82,8 +82,8 @@ func stripPasted(text string) string {
 // raisonnement (internal/reason) ajoute au message de l'utilisateur : comme
 // le bloc mémoire, ce n'est pas un propos de l'utilisateur.
 const (
-	PlanStart = "[PLAN D'ACTION — ceci n'est PAS un message de l'utilisateur]"
-	PlanEnd   = "[FIN DU PLAN]"
+	PlanStart = "[ACTION PLAN — this is NOT a message from the user]"
+	PlanEnd   = "[END OF PLAN]"
 )
 
 // stripBlock retire de text chaque bloc start…end (un bloc non fermé court
@@ -233,7 +233,7 @@ func (s *Store) recall(ctx context.Context, text string) (string, []string, erro
 		edges = live
 		for i, e := range edges {
 			if i == maxRecallRelations {
-				line += fmt.Sprintf("\n    (+%d autres liens)", len(edges)-i)
+				line += fmt.Sprintf("\n    (+%d more links)", len(edges)-i)
 				break
 			}
 			other, arrow := e.target, fmt.Sprintf("--%s-->", e.typ)
@@ -251,7 +251,7 @@ func (s *Store) recall(ctx context.Context, text string) (string, []string, erro
 
 	content := strings.Join(body, "\n")
 	if r := []rune(content); len(r) > maxRecallChars {
-		content = string(r[:maxRecallChars]) + "\n[... tronqué ...]"
+		content = string(r[:maxRecallChars]) + "\n[... truncated ...]"
 	}
 	return fmt.Sprintf("%s\n%s\n%s\n%s", RecallStart, fmt.Sprintf(recallIntro, strings.Join(names, ", ")), content, RecallEnd), names, nil
 }
@@ -534,7 +534,7 @@ func normTok(w string) string { return strings.Join(nameTokens(w), " ") }
 // SupersededPlan remplace un bloc de plan devenu périmé (voir
 // SupersedePlan) : conserve les marqueurs, donc StripRecall continue de le
 // retirer.
-const SupersededPlan = PlanStart + "\nCe plan initial est périmé : suis le plan le plus récent, donné dans le résultat de load_skill.\n" + PlanEnd
+const SupersededPlan = PlanStart + "\nThis initial plan is outdated: follow the most recent plan, given in the load_skill result.\n" + PlanEnd
 
 // SupersedePlan remplace par SupersededPlan le premier bloc de plan de text
 // (aucun changement s'il n'y en a pas) ; retourne le texte et si un bloc a

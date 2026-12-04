@@ -24,19 +24,19 @@ type EditFileTool struct {
 func (t *EditFileTool) Name() string { return "edit_file" }
 
 func (t *EditFileTool) Description() string {
-	return "Modifie un fichier texte existant en remplaçant un passage exact (\"old_string\") par un autre (\"new_string\"), sans relire ni réécrire le reste du fichier : économe en contexte. " +
-		"\"old_string\" doit correspondre EXACTEMENT au texte du fichier (espaces et indentation compris) et être unique dans le fichier : ajoute quelques lignes de contexte autour si besoin, ou utilise \"replace_all\" pour remplacer toutes les occurrences. Ne suppose ni le chemin ni le texte : vérifie que le fichier existe (list_dir, ou search_files si tu ne connais pas son emplacement exact) et lis le passage exact avec read_file (\"search\") AVANT d'appeler cet outil. Pour ajouter du texte à la FIN du fichier sans le relire (mémoire, journal), utilise \"append\": true avec \"new_string\" (\"old_string\" est alors ignoré)."
+	return "Modifies an existing text file by replacing an exact passage (\"old_string\") with another (\"new_string\"), without rereading or rewriting the rest of the file: context-efficient. " +
+		"\"old_string\" must match the file's text EXACTLY (whitespace and indentation included) and be unique in the file: add a few lines of surrounding context if needed, or use \"replace_all\" to replace all occurrences. Do not assume the path or the text: check that the file exists (list_dir, or search_files if you do not know its exact location) and read the exact passage with read_file (\"search\") BEFORE calling this tool. To add text at the END of the file without rereading it (memory, log), use \"append\": true with \"new_string\" (\"old_string\" is then ignored)."
 }
 
 func (t *EditFileTool) ParametersSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"path": {"type": "string", "description": "Chemin ABSOLU du fichier existant à modifier, dans un répertoire déjà autorisé. Un chemin relatif est refusé."},
-			"old_string": {"type": "string", "description": "Texte exact à remplacer (espaces, indentation et sauts de ligne compris). Doit être unique dans le fichier, sauf avec \"replace_all\"."},
-			"new_string": {"type": "string", "description": "Texte de remplacement (peut être vide pour supprimer le passage)."},
-			"append": {"type": "boolean", "description": "Si vrai, ajoute \"new_string\" à la fin du fichier existant ; \"old_string\" est ignoré (défaut false)."},
-			"replace_all": {"type": "boolean", "description": "Remplace toutes les occurrences de \"old_string\" au lieu d'exiger qu'elle soit unique (défaut false)."}
+			"path": {"type": "string", "description": "ABSOLUTE path of the existing file to modify, in an already authorized directory. A relative path is rejected."},
+			"old_string": {"type": "string", "description": "Exact text to replace (whitespace, indentation and line breaks included). Must be unique in the file, except with \"replace_all\"."},
+			"new_string": {"type": "string", "description": "Replacement text (may be empty to delete the passage)."},
+			"append": {"type": "boolean", "description": "If true, appends \"new_string\" to the end of the existing file; \"old_string\" is ignored (default false)."},
+			"replace_all": {"type": "boolean", "description": "Replaces all occurrences of \"old_string\" instead of requiring it to be unique (default false)."}
 		},
 		"required": ["path", "new_string"],
 		"additionalProperties": false
@@ -57,7 +57,7 @@ func (t *EditFileTool) Call(ctx context.Context, argsJSON string) (string, error
 		return "", err
 	}
 	if args.Path == "" {
-		return "", fmt.Errorf(`paramètre "path" requis`)
+		return "", fmt.Errorf(`parameter "path" required`)
 	}
 	args.Path = cleanModelPath(args.Path)
 	if err := requireAbsolutePath("path", args.Path); err != nil {
@@ -65,12 +65,12 @@ func (t *EditFileTool) Call(ctx context.Context, argsJSON string) (string, error
 	}
 	if args.Append {
 		if args.NewString == "" {
-			return "", fmt.Errorf(`paramètre "new_string" requis et non vide avec "append"`)
+			return "", fmt.Errorf(`parameter "new_string" required and non-empty with "append"`)
 		}
 	} else if args.OldString == "" {
-		return "", fmt.Errorf(`paramètre "old_string" requis et non vide (ou "append": true pour ajouter en fin de fichier ; create_file pour créer un fichier)`)
+		return "", fmt.Errorf(`parameter "old_string" required and non-empty (or "append": true to add at the end of the file; create_file to create a file)`)
 	} else if args.OldString == args.NewString {
-		return "", fmt.Errorf(`"old_string" et "new_string" sont identiques : rien à modifier`)
+		return "", fmt.Errorf(`"old_string" and "new_string" are identical: nothing to modify`)
 	}
 
 	resolved, err := t.Perms.CheckFileWrite(args.Path)
@@ -81,22 +81,22 @@ func (t *EditFileTool) Call(ctx context.Context, argsJSON string) (string, error
 	info, err := os.Stat(resolved)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", fmt.Errorf("%q n'existe pas : edit_file ne modifie qu'un fichier existant (utilise create_file pour le créer)", args.Path)
+			return "", fmt.Errorf("%q does not exist: edit_file only modifies an existing file (use create_file to create it)", args.Path)
 		}
-		return "", fmt.Errorf("lecture de %q: %w", args.Path, err)
+		return "", fmt.Errorf("reading %q: %w", args.Path, err)
 	}
 	if info.IsDir() {
-		return "", fmt.Errorf("%q est un répertoire, pas un fichier", args.Path)
+		return "", fmt.Errorf("%q is a directory, not a file", args.Path)
 	}
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%q n'est pas un fichier régulier (FIFO, périphérique, socket...) : edit_file refuse", args.Path)
+		return "", fmt.Errorf("%q is not a regular file (FIFO, device, socket...): edit_file refuses", args.Path)
 	}
 	maxBytes := t.MaxBytes
 	if maxBytes <= 0 {
 		maxBytes = 2 << 20
 	}
 	if info.Size() > int64(maxBytes) {
-		return "", fmt.Errorf("%q est trop volumineux pour edit_file (%d octets, max %d)", args.Path, info.Size(), maxBytes)
+		return "", fmt.Errorf("%q is too large for edit_file (%d bytes, max %d)", args.Path, info.Size(), maxBytes)
 	}
 
 	if err := syncBeforeWrite(t.Sandboxed, resolved, "edit_file"); err != nil {
@@ -108,10 +108,10 @@ func (t *EditFileTool) Call(ctx context.Context, argsJSON string) (string, error
 
 	data, err := readRegularFile(resolved, int64(maxBytes))
 	if err != nil {
-		return "", fmt.Errorf("lecture de %q: %w", args.Path, err)
+		return "", fmt.Errorf("reading %q: %w", args.Path, err)
 	}
 	if isLikelyBinaryContent(data) {
-		return "", fmt.Errorf("%q semble être un fichier binaire : edit_file ne modifie que du texte", args.Path)
+		return "", fmt.Errorf("%q appears to be a binary file: edit_file only modifies text", args.Path)
 	}
 
 	content := string(data)
@@ -119,14 +119,14 @@ func (t *EditFileTool) Call(ctx context.Context, argsJSON string) (string, error
 		if err := writeAndSync(t.Sandboxed, resolved, append(data, args.NewString...), "edit_file"); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("%d octets ajoutés à la fin de %q", len(args.NewString), args.Path), nil
+		return fmt.Sprintf("%d bytes appended to the end of %q", len(args.NewString), args.Path), nil
 	}
 	count := strings.Count(content, args.OldString)
 	switch {
 	case count == 0:
-		return "", fmt.Errorf(`"old_string" introuvable dans %q : le texte doit correspondre exactement (espaces et indentation compris). Repère-le avec read_file ("search") avant de réessayer`, args.Path)
+		return "", fmt.Errorf(`"old_string" not found in %q: the text must match exactly (whitespace and indentation included). Locate it with read_file ("search") before retrying`, args.Path)
 	case count > 1 && !args.ReplaceAll:
-		return "", fmt.Errorf(`"old_string" apparaît %d fois dans %q : ajoute du contexte autour pour le rendre unique, ou utilise "replace_all"`, count, args.Path)
+		return "", fmt.Errorf(`"old_string" appears %d times in %q: add surrounding context to make it unique, or use "replace_all"`, count, args.Path)
 	}
 
 	n := 1
@@ -140,5 +140,5 @@ func (t *EditFileTool) Call(ctx context.Context, argsJSON string) (string, error
 	if err := writeAndSync(t.Sandboxed, resolved, []byte(updated), "edit_file"); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("fichier %q modifié (%d remplacement(s))", args.Path, count), nil
+	return fmt.Sprintf("file %q modified (%d replacement(s))", args.Path, count), nil
 }

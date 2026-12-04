@@ -52,10 +52,10 @@ func writeAndSync(sandboxed bool, resolved string, content []byte, tool string) 
 	dir := filepath.Dir(resolved)
 	syncTarget := topmostMissing(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("création du répertoire parent: %w", err)
+		return fmt.Errorf("creating parent directory: %w", err)
 	}
 	if err := os.WriteFile(resolved, content, 0o644); err != nil {
-		return fmt.Errorf("écriture de %q: %w", resolved, err)
+		return fmt.Errorf("writing %q: %w", resolved, err)
 	}
 	// Best-effort : le fichier est déjà écrit avec succès à ce stade.
 	if sandboxed && !dirOwnedByOther(syncTarget) {

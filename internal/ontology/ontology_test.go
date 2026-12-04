@@ -63,7 +63,7 @@ func TestApplyDedupesAndCreatesMissingEntities(t *testing.T) {
 func TestDescribe(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
-	if out, err := s.Describe(ctx, "x", 1, ""); !strings.Contains(out, "vide") {
+	if out, err := s.Describe(ctx, "x", 1, ""); !strings.Contains(out, "empty") {
 		t.Log(err)
 		t.Fatalf("base vide: %q", out)
 	}
@@ -97,10 +97,10 @@ func TestDescribe(t *testing.T) {
 		t.Errorf("le filtre de relation devrait exclure Medicine:\n%s", out)
 	}
 
-	if out, _ = s.Describe(ctx, "inconnu", 1, ""); !strings.Contains(out, "Aucun concept") {
+	if out, _ = s.Describe(ctx, "inconnu", 1, ""); !strings.Contains(out, "No concept") {
 		t.Errorf("sans résultat: %q", out)
 	}
-	if out, _ = s.Describe(ctx, "", 1, ""); !strings.Contains(out, "Types de relations") || !strings.Contains(out, "APPARTIENT_À (1)") {
+	if out, _ = s.Describe(ctx, "", 1, ""); !strings.Contains(out, "Relation types") || !strings.Contains(out, "APPARTIENT_À (1)") {
 		t.Errorf("aperçu: %q", out)
 	}
 }
@@ -188,7 +188,7 @@ func TestDescribeRegex(t *testing.T) {
 	if out, _ = s.Describe(ctx, "^mail$", 1, ""); strings.Contains(out, "Courriel") || !strings.Contains(out, "## Mail") {
 		t.Errorf("ancres: %q", out)
 	}
-	if out, _ = s.Describe(ctx, "c++(", 1, ""); !strings.Contains(out, "Aucun concept") {
+	if out, _ = s.Describe(ctx, "c++(", 1, ""); !strings.Contains(out, "No concept") {
 		t.Errorf("regex invalide: %q", out)
 	}
 }

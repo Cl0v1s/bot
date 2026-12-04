@@ -359,7 +359,7 @@ func TestSerializeForSummaryOmitsChatRoleWords(t *testing.T) {
 			t.Fatalf("serializeForSummary contient %q, attendu qu'il soit banni : %q", forbidden, got)
 		}
 	}
-	for _, want := range []string{"Demande : bonjour", "Action effectuée : run_shell(", "Résultat obtenu : a.txt", "Réponse donnée : voilà le fichier"} {
+	for _, want := range []string{"Request: bonjour", "Action performed: run_shell(", "Result obtained: a.txt", "Answer given: voilà le fichier"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("serializeForSummary = %q, attendu qu'il contienne %q", got, want)
 		}

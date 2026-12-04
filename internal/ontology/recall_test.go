@@ -41,7 +41,7 @@ func TestRecallAnnotatesKnownConcepts(t *testing.T) {
 	if !strings.HasPrefix(out, msg) {
 		t.Fatalf("le message de l'utilisateur doit rester intact en tête : %q", out)
 	}
-	for _, want := range []string{RecallStart, RecallEnd, "Synapse", "Projet médical", "APPARTIENT_À", "Medicine", "PAS"} {
+	for _, want := range []string{RecallStart, RecallEnd, "Synapse", "Projet médical", "APPARTIENT_À", "Medicine", "NOT"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("bloc mémoire sans %q :\n%s", want, out)
 		}
@@ -131,7 +131,7 @@ func TestNotesSupersedeAndRecall(t *testing.T) {
 
 	// Seule la note active est présentée ; l'historique garde les deux.
 	out := s.Annotate(ctx, "Où en est le projet Synapse ?")
-	if !strings.Contains(out, "note n2 : déploiement le jeudi") || strings.Contains(out, "lundi") {
+	if !strings.Contains(out, "note n2: déploiement le jeudi") || strings.Contains(out, "lundi") {
 		t.Errorf("rappel :\n%s", out)
 	}
 	desc, err := s.Describe(ctx, "synapse", 1, "")

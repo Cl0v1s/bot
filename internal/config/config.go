@@ -559,7 +559,7 @@ func Load() Config {
 		LLMBaseURL:       getenv("LLM_BASE_URL", "http://localhost:8080/v1"),
 		LLMAPIKey:        getenvAllowEmpty("LLM_API_KEY", "sk-local"),
 		LLMModel:         getenv("LLM_MODEL", "local-model"),
-		SystemPrompt:     getenv("SYSTEM_PROMPT", "Tu es un assistant utile et concis. Réponds dans la langue de l'utilisateur. Si tu ne sais pas ou n'as pas pu faire quelque chose, dis-le clairement plutôt que d'inventer. N'annonce jamais une action que tu n'as pas réellement effectuée."),
+		SystemPrompt:     getenv("SYSTEM_PROMPT", "You are a helpful and concise assistant. Always answer the user in the user's own language (French by default). If you do not know or could not do something, say so clearly rather than making things up. Never announce an action you did not actually perform."),
 		LLMTimeout:       llmTimeout,
 		LLMMaxTokens:     llmMaxTokens,
 		LLMMaxRetries:    llmMaxRetries,

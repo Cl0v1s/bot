@@ -20,14 +20,14 @@ type LoadSkillTool struct{}
 func (t *LoadSkillTool) Name() string { return "load_skill" }
 
 func (t *LoadSkillTool) Description() string {
-	return "Charge une skill (mode d'emploi détaillé d'une tâche) par son nom et en retourne les instructions complètes. À appeler AVANT d'agir quand la demande relève d'une skill ; le plan d'action est ensuite reconstruit d'après ce que la skill prescrit — suis alors le nouveau plan."
+	return "Loads a skill (detailed instructions for a task) by name and returns its full instructions. Call it BEFORE acting when the request falls under a skill; the action plan is then rebuilt from what the skill prescribes — then follow the new plan."
 }
 
 func (t *LoadSkillTool) ParametersSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"name": {"type": "string", "description": "Nom exact de la skill à charger (voir la liste des skills du prompt système)."}
+			"name": {"type": "string", "description": "Exact name of the skill to load (see the skill:<name> states in schema)."}
 		},
 		"required": ["name"],
 		"additionalProperties": false
@@ -45,7 +45,7 @@ func (t *LoadSkillTool) Call(ctx context.Context, argsJSON string) (string, erro
 	}
 	name := strings.TrimSpace(args.Name)
 	if name == "" {
-		return "", fmt.Errorf(`paramètre "name" requis`)
+		return "", fmt.Errorf(`parameter "name" required`)
 	}
 	list := skills.FromContext(ctx)
 	for _, s := range list {
@@ -54,17 +54,17 @@ func (t *LoadSkillTool) Call(ctx context.Context, argsJSON string) (string, erro
 		}
 		data, err := os.ReadFile(s.Path)
 		if err != nil {
-			return "", fmt.Errorf("lecture de la skill %q: %w", s.Name, err)
+			return "", fmt.Errorf("reading skill %q: %w", s.Name, err)
 		}
 		// Entière, sans coupure : une skill tronquée ferait inventer la suite.
-		return fmt.Sprintf("Skill « %s » chargée (%s) :\n\n%s", s.Name, s.Path, string(data)), nil
+		return fmt.Sprintf("Skill \"%s\" loaded (%s):\n\n%s", s.Name, s.Path, string(data)), nil
 	}
 	names := make([]string, len(list))
 	for i, s := range list {
 		names[i] = s.Name
 	}
 	if len(names) == 0 {
-		return "", fmt.Errorf("aucune skill déclarée")
+		return "", fmt.Errorf("no skill declared")
 	}
-	return "", fmt.Errorf("skill %q inconnue ; skills disponibles : %s", name, strings.Join(names, ", "))
+	return "", fmt.Errorf("unknown skill %q; available skills: %s", name, strings.Join(names, ", "))
 }

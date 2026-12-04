@@ -18,17 +18,17 @@ type MathTool struct{}
 func (t *MathTool) Name() string { return "math" }
 
 func (t *MathTool) Description() string {
-	return "Évalue une expression mathématique et retourne le résultat exact du calcul (à préférer à un calcul de tête dès que ce n'est pas trivial). " +
-		"Opérateurs : + - * / % (modulo) ^ ou ** (puissance), parenthèses. " +
-		"Fonctions : sqrt, cbrt, abs, floor, ceil, round, trunc, exp, ln, log (base 10), log2, sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, sign, deg (radians→degrés), rad (degrés→radians), pow(x,y), min(a,b,...), max(a,b,...), hypot(x,y), atan2(y,x), mod(x,y), round(x,n) (n décimales). " +
-		"Constantes : pi, e, tau. Les angles des fonctions trigonométriques sont en radians. Exemple : \"sqrt(2) * (3 + 4)^2 / 7\"."
+	return "Evaluates a mathematical expression and returns the exact result (prefer it to mental arithmetic whenever the calculation is not trivial). " +
+		"Operators: + - * / % (modulo) ^ or ** (power), parentheses. " +
+		"Functions: sqrt, cbrt, abs, floor, ceil, round, trunc, exp, ln, log (base 10), log2, sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, sign, deg (radians→degrees), rad (degrees→radians), pow(x,y), min(a,b,...), max(a,b,...), hypot(x,y), atan2(y,x), mod(x,y), round(x,n) (n decimals). " +
+		"Constants: pi, e, tau. Angles of trigonometric functions are in radians. Example: \"sqrt(2) * (3 + 4)^2 / 7\"."
 }
 
 func (t *MathTool) ParametersSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"expression": {"type": "string", "description": "Expression à évaluer, ex: \"(12.5 * 3) / 4 + sqrt(16)\". Séparateur décimal : le point."}
+			"expression": {"type": "string", "description": "Expression to evaluate, e.g. \"(12.5 * 3) / 4 + sqrt(16)\". Decimal separator: the dot."}
 		},
 		"required": ["expression"],
 		"additionalProperties": false
@@ -45,7 +45,7 @@ func (t *MathTool) Call(ctx context.Context, argsJSON string) (string, error) {
 		return "", err
 	}
 	if strings.TrimSpace(args.Expression) == "" {
-		return "", fmt.Errorf(`paramètre "expression" requis`)
+		return "", fmt.Errorf(`parameter "expression" required`)
 	}
 	v, err := evalMath(args.Expression)
 	if err != nil {
@@ -71,10 +71,10 @@ func evalMath(expr string) (float64, error) {
 	}
 	p.skipSpaces()
 	if p.pos < len(p.src) {
-		return 0, fmt.Errorf("caractère inattendu %q à la position %d", p.src[p.pos], p.pos+1)
+		return 0, fmt.Errorf("unexpected character %q at position %d", p.src[p.pos], p.pos+1)
 	}
 	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0, fmt.Errorf("résultat non défini ou infini (hors domaine)")
+		return 0, fmt.Errorf("undefined or infinite result (out of domain)")
 	}
 	return v, nil
 }
@@ -148,7 +148,7 @@ func (p *mathParser) parseTerm() (float64, error) {
 				return 0, err
 			}
 			if r == 0 {
-				return 0, fmt.Errorf("division par zéro")
+				return 0, fmt.Errorf("division by zero")
 			}
 			left /= r
 		} else if c == '%' {
@@ -158,7 +158,7 @@ func (p *mathParser) parseTerm() (float64, error) {
 				return 0, err
 			}
 			if r == 0 {
-				return 0, fmt.Errorf("modulo par zéro")
+				return 0, fmt.Errorf("modulo by zero")
 			}
 			left = math.Mod(left, r)
 		} else {
@@ -206,7 +206,7 @@ func (p *mathParser) parsePrimary() (float64, error) {
 	c := p.peek()
 	switch {
 	case c == 0:
-		return 0, fmt.Errorf("expression incomplète : opérande attendu à la position %d", p.pos+1)
+		return 0, fmt.Errorf("incomplete expression: operand expected at position %d", p.pos+1)
 	case c == '(':
 		p.pos++
 		v, err := p.parseExpr()
@@ -214,7 +214,7 @@ func (p *mathParser) parsePrimary() (float64, error) {
 			return 0, err
 		}
 		if p.peek() != ')' {
-			return 0, fmt.Errorf("parenthèse fermante ')' attendue à la position %d", p.pos+1)
+			return 0, fmt.Errorf("closing parenthesis ')' expected at position %d", p.pos+1)
 		}
 		p.pos++
 		return v, nil
@@ -223,7 +223,7 @@ func (p *mathParser) parsePrimary() (float64, error) {
 	case isMathIdentStart(c):
 		return p.parseIdent()
 	}
-	return 0, fmt.Errorf("caractère inattendu %q à la position %d", c, p.pos+1)
+	return 0, fmt.Errorf("unexpected character %q at position %d", c, p.pos+1)
 }
 
 func (p *mathParser) parseNumber() (float64, error) {
@@ -247,7 +247,7 @@ func (p *mathParser) parseNumber() (float64, error) {
 	text := strings.ReplaceAll(p.src[start:p.pos], "_", "")
 	v, err := strconv.ParseFloat(text, 64)
 	if err != nil {
-		return 0, fmt.Errorf("nombre invalide %q à la position %d", text, start+1)
+		return 0, fmt.Errorf("invalid number %q at position %d", text, start+1)
 	}
 	return v, nil
 }
@@ -272,7 +272,7 @@ func (p *mathParser) parseIdent() (float64, error) {
 		case "tau":
 			return 2 * math.Pi, nil
 		}
-		return 0, fmt.Errorf("constante inconnue %q (connues : pi, e, tau)", p.src[start:p.pos])
+		return 0, fmt.Errorf("unknown constant %q (known: pi, e, tau)", p.src[start:p.pos])
 	}
 	p.pos++ // '('
 
@@ -292,7 +292,7 @@ func (p *mathParser) parseIdent() (float64, error) {
 				break
 			}
 			if c != ',' {
-				return 0, fmt.Errorf("',' ou ')' attendu dans l'appel de %s à la position %d", name, p.pos)
+				return 0, fmt.Errorf("',' or ')' expected in call to %s at position %d", name, p.pos)
 			}
 		}
 	}
@@ -349,11 +349,11 @@ func callMathFunc(name string, args []float64) (float64, error) {
 			f := math.Pow(10, math.Trunc(args[1]))
 			return math.Round(args[0]*f) / f, nil
 		}
-		return 0, fmt.Errorf("round attend 1 ou 2 arguments, %d reçu(s)", len(args))
+		return 0, fmt.Errorf("round expects 1 or 2 arguments, got %d", len(args))
 	}
 	if name == "min" || name == "max" {
 		if len(args) == 0 {
-			return 0, fmt.Errorf("%s attend au moins 1 argument", name)
+			return 0, fmt.Errorf("%s expects at least 1 argument", name)
 		}
 		r := args[0]
 		for _, a := range args[1:] {
@@ -367,18 +367,18 @@ func callMathFunc(name string, args []float64) (float64, error) {
 	}
 	if f, ok := mathFuncs1[name]; ok {
 		if len(args) != 1 {
-			return 0, fmt.Errorf("%s attend 1 argument, %d reçu(s)", name, len(args))
+			return 0, fmt.Errorf("%s expects 1 argument, got %d", name, len(args))
 		}
 		return f(args[0]), nil
 	}
 	if f, ok := mathFuncs2[name]; ok {
 		if len(args) != 2 {
-			return 0, fmt.Errorf("%s attend 2 arguments, %d reçu(s)", name, len(args))
+			return 0, fmt.Errorf("%s expects 2 arguments, got %d", name, len(args))
 		}
 		if name == "mod" && args[1] == 0 {
-			return 0, fmt.Errorf("modulo par zéro")
+			return 0, fmt.Errorf("modulo by zero")
 		}
 		return f(args[0], args[1]), nil
 	}
-	return 0, fmt.Errorf("fonction inconnue %q", name)
+	return 0, fmt.Errorf("unknown function %q", name)
 }

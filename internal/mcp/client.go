@@ -54,7 +54,7 @@ func truncateResult(s string) string {
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return s[:cut] + "\n[... résultat tronqué ...]"
+	return s[:cut] + "\n[... result truncated ...]"
 }
 
 func isNotExist(err error) bool { return errors.Is(err, os.ErrNotExist) }

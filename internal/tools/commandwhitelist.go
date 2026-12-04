@@ -65,12 +65,12 @@ func (w *CommandWhitelist) Refresh() error {
 	}
 	data, err := sandbox.ReadTrustedFile(w.path)
 	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("lecture de la liste blanche %q: %w", w.path, err)
+		return fmt.Errorf("reading whitelist %q: %w", w.path, err)
 	}
 	var raws []json.RawMessage
 	if strings.TrimSpace(string(data)) != "" {
 		if err := json.Unmarshal(data, &raws); err != nil {
-			return fmt.Errorf("lecture de la liste blanche %q: contenu invalide: %w", w.path, err)
+			return fmt.Errorf("reading whitelist %q: invalid content: %w", w.path, err)
 		}
 	}
 	m := make(map[string]string, len(raws))
@@ -82,7 +82,7 @@ func (w *CommandWhitelist) Refresh() error {
 		}
 		var e whitelistEntry
 		if err := json.Unmarshal(raw, &e); err != nil || e.Command == "" {
-			return fmt.Errorf("lecture de la liste blanche %q: entrée invalide: %s", w.path, raw)
+			return fmt.Errorf("reading whitelist %q: invalid entry: %s", w.path, raw)
 		}
 		m[e.Command] = e.Fingerprint
 	}
@@ -130,16 +130,16 @@ func (w *CommandWhitelist) Check(command, workDir string) (bool, string) {
 	}
 	got, err := commandFingerprint(command, workDir)
 	if err != nil {
-		return false, fmt.Sprintf("empreinte des fichiers de la commande impossible à calculer (%v)", err)
+		return false, fmt.Sprintf("cannot compute the fingerprint of the command's files (%v)", err)
 	}
 	if want == "" {
 		if got == "" {
 			return true, ""
 		}
-		return false, "entrée créée avant la liaison aux fichiers (aucune empreinte) alors que la commande référence des fichiers locaux : à ré-autoriser"
+		return false, "entry created before files were bound (no fingerprint) while the command references local files: must be re-authorized"
 	}
 	if got != want {
-		return false, "un fichier exécuté par la commande (script, hook git...) a changé depuis l'autorisation : à ré-autoriser"
+		return false, "a file executed by the command (script, git hook...) has changed since authorization: must be re-authorized"
 	}
 	return true, ""
 }
@@ -151,7 +151,7 @@ func (w *CommandWhitelist) Check(command, workDir string) (bool, string) {
 func (w *CommandWhitelist) Add(command, workDir string) error {
 	fp, err := commandFingerprint(command, workDir)
 	if err != nil {
-		return fmt.Errorf("empreinte de %q: %w", command, err)
+		return fmt.Errorf("fingerprint of %q: %w", command, err)
 	}
 	w.mu.Lock()
 	w.cmds[command] = fp

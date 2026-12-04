@@ -40,6 +40,14 @@ import (
 //go:embed .env.example
 var defaultEnvContent []byte
 
+// Désactivations TEMPORAIRES (expérience : le modèle construit son plan lui-même).
+// Mettre à false pour rétablir le NER/POS local et le classifieur d'intentions.
+const (
+	tempNoNLP        = true // pas de NER/POS
+	tempNoRecall     = true // pas de rappel automatique (heuristiques comprises) : le modèle interroge lui-même l'ontologie
+	tempNoClassifier = true // pas de classifieur : seul query_ontology est appelable au départ
+)
+
 func main() {
 	// Toujours dans le workspace, jamais relatif au répertoire courant (voir
 	// config.ConfigFilePath) : lancer ./bot depuis un dossier différent d'une
@@ -98,6 +106,9 @@ func main() {
 		log.Printf("chargement des skills (%s): %v", cfg.SkillsDir(), err)
 	}
 	systemPrompt := cfg.SystemPrompt
+	// Les skills sont listées dans le prompt (stable, donc sans effet sur le cache) :
+	// sans cette liste, le modèle ignore leur existence tant qu'il n'appelle pas
+	// `schema`. load_skill est toujours appelable.
 	if summary := skills.Summary(loadedSkills); summary != "" {
 		systemPrompt += "\n\n" + summary
 	}
@@ -147,7 +158,8 @@ func main() {
 			// mode mail) : téléchargés (~250 Mo, une fois) et chargés en tâche
 			// de fond dès le démarrage, pour que le premier message n'attende
 			// pas ; déchargés après 5 min d'inactivité, rechargés à la demande.
-			if cfg.OntologyNERModel != "" || cfg.OntologyPOSModel != "" {
+			st.NoAutoRecall = tempNoRecall
+			if !tempNoNLP && (cfg.OntologyNERModel != "" || cfg.OntologyPOSModel != "") {
 				tg := &localnlp.Tagger{Dir: filepath.Join(cfg.WorkspaceDir, "nlp"), NERModel: cfg.OntologyNERModel, POSModel: cfg.OntologyPOSModel, IdleTimeout: 5 * time.Minute}
 				defer tg.Close()
 				st.Tagger = tg
@@ -177,7 +189,17 @@ func main() {
 	var reasoner *reason.Engine
 	if cfg.ReasonEnabled {
 		reasoner = reason.New(ontoStore)
-		reasoner.Classifier = &reason.LLMClassifier{Client: client, Timeout: cfg.ReasonTimeout}
+		if tempNoClassifier {
+			reasoner.Classifier = reason.NullClassifier{}
+			reasoner.Seed = []string{"concept-info"}
+			// Lecture et modification de l'ontologie : toujours appelables ; les
+			// suppressions (delete_concept, delete_relation) exigent un plan.
+			reasoner.Always = []string{tools.QueryOntologyToolName, tools.AddNoteToolName, tools.AddConceptToolName,
+				tools.UpdateConceptToolName, tools.UpdateRelationToolName,
+				"load_skill"} // lecture seule : charger une skill n'exige aucun objectif
+		} else {
+			reasoner.Classifier = &reason.LLMClassifier{Client: client, Timeout: cfg.ReasonTimeout}
+		}
 	}
 
 	if cfg.SandboxUserEnabled && (os.Args[1] == "chat" || os.Args[1] == "mail") {
@@ -333,6 +355,10 @@ func main() {
 				// ci-dessus).
 				&tools.ListDirTool{},
 				&tools.LoadSkillTool{},
+				&tools.DatalogSchemaTool{},
+				&tools.DatalogAssertTool{},
+				&tools.DatalogQueryTool{},
+				&tools.DatalogExplainTool{},
 				// search_files : mêmes permissions que read_file (voir son commentaire).
 				&tools.SearchFilesTool{Perms: perms},
 				// math : calcul pur, aucun effet de bord ni accès externe.

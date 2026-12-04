@@ -39,16 +39,16 @@ const (
 	procMaxToken = 700
 )
 
-const procedureSystem = `Tu es un module d'extraction. On te donne la demande d'un utilisateur et les instructions de skills déjà lues par un assistant. Liste, dans l'ordre, les appels d'outils que ces instructions prescrivent pour traiter CETTE demande, chacun avec ses arguments EXACTS, recopiés mot pour mot des instructions (commande complète, filtres, options booléennes comme as_real_user : "true"...).
+const procedureSystem = `You are an extraction module. You are given a user's request and the skill instructions already read by an assistant. List, in order, the tool calls that these instructions prescribe to handle THIS request, each with its EXACT arguments, copied word for word from the instructions (complete command, filters, boolean options such as as_real_user: "true"...).
 
-Règles :
-- "tool" est l'un des outils disponibles (liste imposée) et chaque "name" d'argument est l'un des PARAMÈTRES de cet outil, tels qu'indiqués entre parenthèses (jamais le nom de l'outil lui-même). Exemple : run_shell(command, as_real_user) → {"name": "command", "value": "<la commande complète écrite dans les instructions>"} ; ignore les étapes de pure rédaction ou de réflexion, qui n'appellent aucun outil.
-- N'invente aucun argument : un argument que les instructions ne donnent pas est omis. Les valeurs sont du texte (true, false, [] , une chaîne...).
-- Ne liste que ce qui concerne la demande. Une étape optionnelle ou conditionnelle de la skill est INCLUSE quand la demande la déclenche (ex. : l'utilisateur précise une période ou un nombre de jours → l'étape qui écrit ce paramètre dans un fichier, AVANT la commande qui le lit) et omise sinon.
-- Quand une instruction est un modèle (« {"days": 7} »), reprends-le en y mettant les valeurs de la demande (« {"days": 3} » pour « 3 derniers jours »).
-- Si la skill nomme un outil absent de la liste (write_file...), prends l'outil équivalent de la liste (create_file pour écrire un fichier).
-- Aucun appel prescrit : liste vide.
-Réponds UNIQUEMENT par un objet JSON {"calls": [...]}, sans texte autour.`
+Rules:
+- "tool" is one of the available tools (imposed list) and each argument "name" is one of the PARAMETERS of that tool, as indicated in parentheses (never the tool name itself). Example: run_shell(command, as_real_user) → {"name": "command", "value": "<the complete command written in the instructions>"}; ignore pure writing or thinking steps, which call no tool.
+- Do not invent any argument: an argument the instructions do not give is omitted. Values are text (true, false, [] , a string...).
+- List only what concerns the request. An optional or conditional step of the skill is INCLUDED when the request triggers it (e.g. the user specifies a period or a number of days → the step that writes this parameter to a file, BEFORE the command that reads it) and omitted otherwise.
+- When an instruction is a template ("{"days": 7}"), reuse it with the values of the request ("{"days": 3}" for "last 3 days").
+- If the skill names a tool absent from the list (write_file...), take the equivalent tool from the list (create_file to write a file).
+- No prescribed call: empty list.
+Answer ONLY with a JSON object {"calls": [...]}, with no surrounding text.`
 
 func procedureSchema(tools []ToolSpec) json.RawMessage {
 	var names, params []string
@@ -100,7 +100,7 @@ func (c *LLMClassifier) Procedure(ctx context.Context, prompt, skillText string,
 	if client.MaxTokens == 0 || client.MaxTokens > procMaxToken {
 		client.MaxTokens = procMaxToken
 	}
-	user := "Demande de l'utilisateur :\n\n" + prompt + "\n\n--- fin de la demande ---\n\nInstructions des skills lues :\n" + skillText + "\n\n--- fin des instructions ---\n\nOutils disponibles (paramètres entre parenthèses) :\n" + describeTools(tools) + "\nProduis l'objet JSON."
+	user := "User request:\n\n" + prompt + "\n\n--- end of request ---\n\nSkill instructions read:\n" + skillText + "\n\n--- end of instructions ---\n\nAvailable tools (parameters in parentheses):\n" + describeTools(tools) + "\nProduce the JSON object."
 	msg, _, err := client.ChatJSONStream(ctx, []llm.Message{
 		{Role: "system", Content: procedureSystem},
 		{Role: "user", Content: user},

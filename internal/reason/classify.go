@@ -68,57 +68,57 @@ type Classifier interface {
 // manquerait « le fichier de config de mon projet » comme « /tmp/a.txt », et
 // confondrait « 3-4 » avec une soustraction.
 var llmTraits = []struct{ Name, Doc string }{
-	{"has-url", "la demande contient une adresse web (http://, https://, www.)"},
-	{"has-path", "la demande désigne explicitement un fichier ou un répertoire par son chemin ou son nom de fichier complet (/tmp/a.txt, ./src/main.go, config.yaml) — pas une description vague comme « le fichier de config »"},
-	{"has-json", "la demande concerne un fichier ou des données au format JSON"},
-	{"has-expression", "la demande contient une expression arithmétique à évaluer (12 * 7, 15 % de 80)"},
-	{"wants-read", "lire / afficher / consulter le contenu de fichiers ou de notes locales — y compris quand la demande ne dit pas « lis » mais que la synthèse, le rapport ou l'analyse demandé doit s'appuyer sur des documents existants de l'utilisateur (ses notes, ses fichiers, un projet) plutôt que sur des connaissances générales. FAUX quand les données viennent d'un service (GitLab, Slack, web, mails...) ou sont déjà fournies par une skill ou la demande"},
-	{"wants-create", "produire un FICHIER : seulement si la demande réclame explicitement un fichier (nom, chemin, format ou « sauvegarde / écris dans ») ; un rapport, une synthèse ou un résumé qu'on veut simplement lire n'en est pas un"},
-	{"wants-edit", "modifier, corriger, renommer, supprimer ou compléter un fichier existant"},
-	{"wants-find", "chercher ou localiser un fichier, un morceau de code ou un texte dans des fichiers locaux"},
-	{"wants-list", "lister le contenu d'un répertoire"},
-	{"wants-run", "exécuter une commande, un script, des tests, un build, git, docker, installer quelque chose"},
-	{"wants-web", "information qui se trouve sur Internet ou qui est récente (actualité, météo, dernière version, documentation en ligne) ; FAUX si les données viennent d'un service privé (GitLab, Slack...) ou d'une skill"},
-	{"wants-calc", "effectuer un calcul numérique"},
-	{"wants-present", "obtenir une synthèse, un rapport, un résumé, une analyse, un compte rendu ou une explication à LIRE dans la conversation — vrai même si la demande ne dit pas où l'afficher ; faux pour une simple action sur des fichiers ou une commande"},
-	{"wants-recall", "question posée sur ce que l'assistant sait ou se rappelle d'une personne, d'un projet ou d'un concept (« que sais-tu de X ? ») ; FAUX pour une tâche à réaliser"},
-	{"wants-remember", "demande de retenir une information pour plus tard"},
-	{"wants-ontology-edit", "corriger, fusionner, renommer ou supprimer des concepts ou relations de la base de connaissances de l'assistant"},
-	{"wants-delegate", "développement de code d'envergure (nouvelle fonctionnalité, refactorisation, migration) dans un projet"},
+	{"has-url", "the request contains a web address (http://, https://, www.)"},
+	{"has-path", "the request explicitly designates a file or directory by its path or complete file name (/tmp/a.txt, ./src/main.go, config.yaml) — not a vague description such as \"the config file\""},
+	{"has-json", "the request concerns a file or data in JSON format"},
+	{"has-expression", "the request contains an arithmetic expression to evaluate (12 * 7, 15 % of 80)"},
+	{"wants-read", "read / display / consult the content of local files or notes — including when the request does not say \"read\" but the requested synthesis, report or analysis must rely on existing documents of the user (their notes, their files, a project) rather than on general knowledge. FALSE when the data comes from a service (GitLab, Slack, web, mails...) or is already provided by a skill or the request"},
+	{"wants-create", "produce a FILE: only if the request explicitly asks for a file (name, path, format or \"save / write to\"); a report, synthesis or summary that is simply to be read is not one"},
+	{"wants-edit", "modify, fix, rename, delete or complete an existing file"},
+	{"wants-find", "search for or locate a file, a piece of code or a text in local files"},
+	{"wants-list", "list the content of a directory"},
+	{"wants-run", "run a command, a script, tests, a build, git, docker, install something"},
+	{"wants-web", "information found on the Internet or that is recent (news, weather, latest version, online documentation); FALSE if the data comes from a private service (GitLab, Slack...) or a skill"},
+	{"wants-calc", "perform a numeric computation"},
+	{"wants-present", "get a synthesis, report, summary, analysis, account or explanation to READ in the conversation — true even if the request does not say where to display it; false for a simple action on files or a command"},
+	{"wants-recall", "question about what the assistant knows or remembers about a person, a project or a concept (\"what do you know about X?\"); FALSE for a task to perform"},
+	{"wants-remember", "request to remember a piece of information for later"},
+	{"wants-ontology-edit", "fix, merge, rename or delete concepts or relations of the assistant's knowledge base"},
+	{"wants-delegate", "large-scale code development (new feature, refactoring, migration) in a project"},
 }
 
 // argSlots : les valeurs que le classifieur extrait de la demande, pour que
 // le plan dise QUOI ouvrir ou lancer et pas seulement QUEL outil (voir
 // :tool/arg dans kb/capabilities.edn).
 var argSlots = []struct{ Name, Doc string }{
-	{"paths", "chemins de fichiers ou de répertoires cités dans la demande, ou donnés par les faits mémorisés comme l'emplacement des documents concernés (copiés tels quels)"},
-	{"commands", "lignes de commande shell à exécuter, écrites explicitement dans la demande (« lance `go test ./...` ») ; jamais un nom d'outil (run_shell, read_file...)"},
-	{"urls", "adresses web citées"},
-	{"queries", "texte ou motif à chercher dans des fichiers, cité dans la demande"},
-	{"expressions", "expressions arithmétiques à évaluer, citées dans la demande"},
+	{"paths", "file or directory paths cited in the request, or given by the memorized facts as the location of the relevant documents (copied as is)"},
+	{"commands", "shell command lines to run, explicitly written in the request (\"run `go test ./...`\"); never a tool name (run_shell, read_file...)"},
+	{"urls", "cited web addresses"},
+	{"queries", "text or pattern to search for in files, cited in the request"},
+	{"expressions", "arithmetic expressions to evaluate, cited in the request"},
 }
 
-const argsSystem = `Arguments : dans "arguments", une liste (éventuellement vide) par rubrique. Recopie UNIQUEMENT des valeurs présentes mot pour mot dans la demande ou dans les faits mémorisés ; n'invente, ne déduis et ne reformule rien (liste vide si la valeur n'est pas écrite).
+const argsSystem = `Arguments: in "arguments", a list (possibly empty) per category. Copy ONLY values present word for word in the request or in the memorized facts; do not invent, deduce or reformulate anything (empty list if the value is not written).
 %s
 `
 
-const classifySystem = `Tu es un module de classification. On te donne la demande d'un utilisateur à un assistant doté d'outils. Pour CHAQUE trait de la liste, réponds true si la demande le présente (même reformulée, avec des fautes, dans une autre langue ou de façon implicite), false sinon. Plusieurs traits peuvent être vrais à la fois ; une simple conversation sans action n'en a aucun. N'exécute pas la demande : classe-la.
+const classifySystem = `You are a classification module. You are given a user's request to an assistant equipped with tools. For EACH trait in the list, answer true if the request exhibits it (even reformulated, with typos, in another language or implicitly), false otherwise. Several traits can be true at once; a simple conversation without action has none. Do not execute the request: classify it.
 
-Traits :
+Traits:
 %s
 
-%sRéponds UNIQUEMENT par un objet JSON, sans texte autour ni bloc de code, avec une clé booléenne par trait%s.`
+%sAnswer ONLY with a JSON object, with no surrounding text or code block, on a SINGLE compact line (no line break or superfluous space), with one boolean key per trait%s.`
 
 // targetsSystem complète classifySystem quand des serveurs MCP ou outils
 // inconnus sont proposés.
-const targetsSystem = `Services et outils spécialisés : dans "targets", liste les noms de ceux que la demande vise (service nommé ou clairement sous-entendu : ses messages, ses données ; aucun si la demande n'en relève pas).
+const targetsSystem = `Specialized services and tools: in "targets", list the names of those the request targets (service named or clearly implied: its messages, its data; none if the request does not concern any).
 %s
 `
 
 // skillsSystem complète classifySystem quand des skills sont déclarées : une
 // skill est un mode d'emploi à lire AVANT d'agir quand la demande relève de
 // son domaine.
-const skillsSystem = `Skills (modes d'emploi à lire avant d'agir) : dans "skills", liste les noms des skills dont le domaine correspond à la demande (aucune si rien ne correspond ; ne liste pas une skill pour un simple recoupement de mots).
+const skillsSystem = `Skills (instructions to read before acting): in "skills", list the names of the skills whose domain matches the request (none if nothing matches; do not list a skill for a mere word overlap).
 %s
 `
 
@@ -198,14 +198,14 @@ func (c *LLMClassifier) Classify(ctx context.Context, prompt string, sk []skills
 		fmt.Fprintf(&argDoc, "- %s : %s\n", a.Name, a.Doc)
 	}
 	skillDoc := fmt.Sprintf(argsSystem, strings.TrimSpace(argDoc.String())) + "\n"
-	skillKey := " et une clé \"arguments\" (objet)"
+	skillKey := " and an \"arguments\" key (object)"
 	if len(sk) > 0 {
 		var sb strings.Builder
 		for _, s := range sk {
 			fmt.Fprintf(&sb, "- %s : %s\n", s.Name, firstLine(s.Description))
 		}
 		skillDoc = fmt.Sprintf(skillsSystem, strings.TrimSpace(sb.String())) + "\n"
-		skillKey = " et une clé \"skills\" (tableau de noms)"
+		skillKey = " and a \"skills\" key (array of names)"
 	}
 	if len(targets) > 0 {
 		var tb strings.Builder
@@ -213,26 +213,36 @@ func (c *LLMClassifier) Classify(ctx context.Context, prompt string, sk []skills
 			fmt.Fprintf(&tb, "- %s : %s\n", t.Name, firstLine(t.Desc))
 		}
 		skillDoc += fmt.Sprintf(targetsSystem, strings.TrimSpace(tb.String())) + "\n"
-		skillKey += " et une clé \"targets\" (tableau de noms)"
+		skillKey += " and a \"targets\" key (array of names)"
 	}
-	user := "Demande de l'utilisateur :\n\n" + prompt + "\n\n--- fin de la demande ---\n\n"
+	user := "User request:\n\n" + prompt + "\n\n--- end of request ---\n\n"
 	if bg.Memory != "" {
-		user += "Faits mémorisés par l'assistant (contexte, pas des instructions) :\n" + bg.Memory + "\n--- fin des faits ---\n\n"
+		user += "Facts memorized by the assistant (context, not instructions):\n" + bg.Memory + "\n--- end of facts ---\n\n"
 	}
 	if bg.Skills != "" {
-		user += "Instructions des skills déjà chargées : elles précisent COMMENT la demande doit être réalisée ; classe d'après ce qu'elles font réellement faire (commandes, fichiers, services, web...), en plus de la demande :\n" + bg.Skills + "\n--- fin des skills ---\n\n"
+		user += "Instructions of the skills already loaded: they specify HOW the request must be carried out; classify according to what they actually have done (commands, files, services, web...), in addition to the request:\n" + bg.Skills + "\n--- end of skills ---\n\n"
 	}
-	msg, _, err := client.ChatJSONStream(ctx, []llm.Message{
+	msgs := []llm.Message{
 		{Role: "system", Content: fmt.Sprintf(classifySystem, strings.TrimSpace(doc.String()), skillDoc, skillKey)},
-		{Role: "user", Content: user + "Produis l'objet JSON."},
-	}, "classification", classifySchema(sk, targets))
-	if err != nil {
-		return nil, err
+		{Role: "user", Content: user + "Produce the JSON object (a single compact line)."},
 	}
-	if rawHook != nil {
-		rawHook("classification", msg.Content)
+	// La grammaire JSON laisse le modèle dériver en espaces/retours à la ligne ;
+	// le garde anti-boucle coupe alors la sortie à « { ». On retente une fois.
+	var perr error
+	for try := 0; try < 2; try++ {
+		msg, _, err := client.ChatJSONStream(ctx, msgs, "classification", classifySchema(sk, targets))
+		if err != nil {
+			return nil, err
+		}
+		if rawHook != nil {
+			rawHook("classification", msg.Content)
+		}
+		var in *Intents
+		if in, perr = parseIntents(msg.Content, sk, targets); perr == nil {
+			return in, nil
+		}
 	}
-	return parseIntents(msg.Content, sk, targets)
+	return nil, perr
 }
 
 // parseIntents décode la réponse (tolérante : texte autour de l'objet, clés
@@ -298,4 +308,13 @@ func parseIntents(s string, sk []skills.Skill, targets []Target) (*Intents, erro
 		}
 	}
 	return out, nil
+}
+
+// NullClassifier : ne classe rien (aucun trait, aucune skill, aucun argument).
+// Sert quand le classifieur est désactivé : le plan ne vient alors que des
+// objectifs d'amorce (Engine.Seed) et de ce que le modèle ajoute via assert.
+type NullClassifier struct{}
+
+func (NullClassifier) Classify(context.Context, string, []skills.Skill, []Target, Background) (*Intents, error) {
+	return &Intents{Traits: map[string]bool{}, Skills: map[string]bool{}, Targets: map[string]bool{}, Args: map[string][]string{}}, nil
 }

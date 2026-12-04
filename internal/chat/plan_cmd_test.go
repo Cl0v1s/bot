@@ -28,7 +28,7 @@ func TestPlanCommand(t *testing.T) {
 	if err := runPlanCommand(ctx, &out, reg, nil, nil, []string{"lis", "/tmp/a.txt"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"read_file", "contenu du fichier", "files.read.leaf", "Bloc ajouté"} {
+	for _, want := range []string{"read_file", "file-content", "files.read.leaf", "Bloc ajouté"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("sortie sans %q :\n%s", want, out.String())
 		}

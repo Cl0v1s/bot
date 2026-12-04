@@ -410,6 +410,10 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			&tools.RequestDirectoryAccessTool{Perms: perms},
 			&tools.ListDirTool{},
 			&tools.LoadSkillTool{},
+			&tools.DatalogSchemaTool{},
+			&tools.DatalogAssertTool{},
+			&tools.DatalogQueryTool{},
+			&tools.DatalogExplainTool{},
 			&tools.SearchFilesTool{Perms: perms},
 			&tools.MathTool{},
 		}
@@ -724,7 +728,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 					refreshStatus(0, true)
 					code := ansiYellow // appel d'outil
 					switch {
-					case e.Kind == agent.EventReasoning, e.Kind == agent.EventPlan:
+					case e.Kind == agent.EventReasoning, e.Kind == agent.EventPlan, e.Kind == agent.EventProgress:
 						code = ansiGray // commentaire du modèle avant ses tool_calls
 					case e.Kind == agent.EventToolResult:
 						code = ansiGreen // résultat d'outil
@@ -782,12 +786,12 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			if msg.FinishReason == llm.FinishReasonLoop {
 				errorLine("[avertissement: boucle de répétition détectée : génération interrompue]")
 				if strings.TrimSpace(reply) == "" {
-					reply = "[réponse interrompue : boucle de répétition détectée]"
+					reply = "[response interrupted: repetition loop detected]"
 				}
 			} else if msg.FinishReason == llm.FinishReasonLength {
 				errorLine("[avertissement: réponse interrompue par la limite de tokens de sortie (max_tokens=%d, voir LLM_MAX_TOKENS) : le modèle est peut-être parti en boucle]", client.MaxTokens)
 				if strings.TrimSpace(reply) == "" {
-					reply = "[réponse interrompue : limite de tokens de sortie atteinte]"
+					reply = "[response interrupted: output token limit reached]"
 				}
 			}
 			conv.AddAssistant(reply)
@@ -963,6 +967,10 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		}
 		if isOntologyCommand(line) {
 			dispatchOntology(strings.Fields(line)[1:])
+			return true, false
+		}
+		if isWhyCommand(line) {
+			runWhyCommand(out, planLog)
 			return true, false
 		}
 		if isPlanCommand(line) {

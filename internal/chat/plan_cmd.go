@@ -62,3 +62,17 @@ func runPlanCommand(ctx context.Context, out io.Writer, registry *tools.Registry
 	}
 	return nil
 }
+
+// isWhyCommand : "/why" seul.
+func isWhyCommand(line string) bool { return strings.TrimSpace(line) == "/why" }
+
+// runWhyCommand affiche l'explication du dernier tour (objectifs et leur
+// origine, étapes, événements dans l'ordre), sans rien envoyer au modèle.
+func runWhyCommand(out io.Writer, log *agent.PlanLog) {
+	text := log.Explanation()
+	if text == "" {
+		fmt.Fprintln(out, "[aucune explication : le moteur de raisonnement n'a pas tourné pendant le dernier tour]")
+		return
+	}
+	fmt.Fprintln(out, text)
+}

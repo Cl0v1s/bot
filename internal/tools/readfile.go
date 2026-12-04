@@ -39,20 +39,20 @@ type ReadFileTool struct {
 func (t *ReadFileTool) Name() string { return "read_file" }
 
 func (t *ReadFileTool) Description() string {
-	return "Lit le contenu d'un fichier texte local, dans un répertoire déjà autorisé (voir request_directory_access). Pour lister le contenu d'un répertoire (équivalent de `ls`), utilise l'outil list_dir, pas celui-ci : appelé sur un répertoire, il échoue explicitement plutôt que de rien lister. " +
-		"Une limite de nombre de lignes s'applique à chaque appel : pour un gros fichier, utilise \"offset\" (numéro de la première ligne à lire, 1 = début du fichier) et \"length\" (nombre de lignes, plafonné par cette limite) pour le lire par portions, en reprenant avec l'offset de suite indiqué en fin de résultat tant que le fichier n'est pas entièrement lu. " +
-		"Si tu cherches quelque chose de précis plutôt que de vouloir parcourir tout le fichier, préfère \"search\" (motif — syntaxe d'expression régulière RE2/Go, ex: \"func\\\\s+ResolveProject\") : ne renvoie que les lignes correspondantes avec quelques lignes de contexte autour, bien plus économe en contexte qu'une lecture complète. \"search\" et \"offset\"/\"length\" sont mutuellement exclusifs."
+	return "Reads the content of a local text file, in an already authorized directory (see request_directory_access). To list the content of a directory (equivalent of `ls`), use the list_dir tool, not this one: called on a directory, it fails explicitly rather than listing nothing. " +
+		"A line-count limit applies to each call: for a large file, use \"offset\" (number of the first line to read, 1 = start of file) and \"length\" (number of lines, capped by that limit) to read it in portions, resuming with the follow-up offset given at the end of the result until the file is fully read. " +
+		"If you are looking for something specific rather than wanting to browse the whole file, prefer \"search\" (pattern — RE2/Go regular expression syntax, e.g. \"func\\\\s+ResolveProject\"): it returns only the matching lines with a few lines of context around them, much cheaper in context than a full read. \"search\" and \"offset\"/\"length\" are mutually exclusive."
 }
 
 func (t *ReadFileTool) ParametersSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"path": {"type": "string", "description": "Chemin ABSOLU du fichier à lire, dans un répertoire déjà autorisé. Un chemin relatif est refusé."},
-			"offset": {"type": "integer", "minimum": 1, "description": "Numéro de la première ligne à lire (1 = début du fichier, défaut 1). Reprendre à l'offset de suite indiqué par l'appel précédent pour continuer la lecture d'un gros fichier. Incompatible avec \"search\"."},
-			"length": {"type": "integer", "minimum": 1, "description": "Nombre de lignes à lire au maximum (défaut : la limite interne de l'outil, qui plafonne aussi toute valeur plus grande). Incompatible avec \"search\"."},
-			"search": {"type": "string", "description": "Motif de recherche (expression régulière, syntaxe RE2/Go — ex: \"TODO|FIXME\", insensible à la casse via le préfixe \"(?i)\"). Quand fourni, ne renvoie que les lignes correspondantes (avec du contexte autour, voir \"context\") au lieu du fichier entier — à préférer à une lecture complète dès que tu cherches quelque chose de précis plutôt que de vouloir tout parcourir. Incompatible avec \"offset\"/\"length\"."},
-			"context": {"type": "integer", "minimum": 0, "description": "Avec \"search\" : nombre de lignes de contexte à inclure avant/après chaque ligne correspondante (défaut 2). Sans effet sans \"search\"."}
+			"path": {"type": "string", "description": "ABSOLUTE path of the file to read, in an already authorized directory. A relative path is rejected."},
+			"offset": {"type": "integer", "minimum": 1, "description": "Number of the first line to read (1 = start of file, default 1). Resume at the follow-up offset given by the previous call to continue reading a large file. Incompatible with \"search\"."},
+			"length": {"type": "integer", "minimum": 1, "description": "Maximum number of lines to read (default: the tool's internal limit, which also caps any larger value). Incompatible with \"search\"."},
+			"search": {"type": "string", "description": "Search pattern (regular expression, RE2/Go syntax — e.g. \"TODO|FIXME\", case-insensitive via the \"(?i)\" prefix). When provided, returns only the matching lines (with surrounding context, see \"context\") instead of the whole file — prefer it to a full read whenever you are looking for something specific rather than wanting to browse everything. Incompatible with \"offset\"/\"length\"."},
+			"context": {"type": "integer", "minimum": 0, "description": "With \"search\": number of context lines to include before/after each matching line (default 2). No effect without \"search\"."}
 		},
 		"required": ["path"],
 		"additionalProperties": false
@@ -73,23 +73,23 @@ func (t *ReadFileTool) Call(ctx context.Context, argsJSON string) (string, error
 		return "", err
 	}
 	if args.Path == "" {
-		return "", fmt.Errorf(`paramètre "path" requis`)
+		return "", fmt.Errorf(`parameter "path" required`)
 	}
 	args.Path = cleanModelPath(args.Path)
 	if err := requireAbsolutePath("path", args.Path); err != nil {
 		return "", err
 	}
 	if args.Offset < 0 {
-		return "", fmt.Errorf(`paramètre "offset" invalide : doit être positif ou nul`)
+		return "", fmt.Errorf(`invalid parameter "offset": must be positive or zero`)
 	}
 	if args.Length < 0 {
-		return "", fmt.Errorf(`paramètre "length" invalide : doit être positif`)
+		return "", fmt.Errorf(`invalid parameter "length": must be positive`)
 	}
 	if args.Context < 0 {
-		return "", fmt.Errorf(`paramètre "context" invalide : doit être positif ou nul`)
+		return "", fmt.Errorf(`invalid parameter "context": must be positive or zero`)
 	}
 	if args.Search != "" && (args.Offset > 0 || args.Length > 0) {
-		return "", fmt.Errorf(`"search" et "offset"/"length" sont mutuellement exclusifs : utilise l'un ou l'autre, pas les deux`)
+		return "", fmt.Errorf(`"search" and "offset"/"length" are mutually exclusive: use one or the other, not both`)
 	}
 
 	// Vérifié avant toute chose, y compris avant le contrôle de permission :
@@ -98,7 +98,7 @@ func (t *ReadFileTool) Call(ctx context.Context, argsJSON string) (string, error
 	// permission, voir son commentaire) est le bon outil, quel que soit le
 	// répertoire visé, y compris un répertoire jamais accordé.
 	if info, err := os.Stat(args.Path); err == nil && info.IsDir() {
-		return "", fmt.Errorf("%q est un répertoire, pas un fichier : utilise l'outil list_dir pour en lister le contenu", args.Path)
+		return "", fmt.Errorf("%q is a directory, not a file: use the list_dir tool to list its content", args.Path)
 	}
 
 	resolved, err := t.Perms.CheckFileRead(args.Path)
@@ -114,21 +114,21 @@ func (t *ReadFileTool) Call(ctx context.Context, argsJSON string) (string, error
 			// mémorisé/deviné (ex: renommé depuis) plutôt qu'un vrai chemin
 			// inconnu — list_dir (jamais soumis à permission) permet de
 			// vérifier le nom exact sans autre appel avant de réessayer.
-			return "", fmt.Errorf("%q n'existe pas. Vérifie le nom exact avec list_dir sur %q, ou cherche-le avec search_files (motif = nom de base, sur un répertoire parent autorisé) avant de réessayer : le nom que tu utilises n'est peut-être plus le bon (fichier renommé, par exemple)", args.Path, filepath.Dir(args.Path))
+			return "", fmt.Errorf("%q does not exist. Check the exact name with list_dir on %q, or look for it with search_files (pattern = base name, on an authorized parent directory) before retrying: the name you are using may no longer be right (file renamed, for example)", args.Path, filepath.Dir(args.Path))
 		}
-		return "", fmt.Errorf("lecture de %q: %w", args.Path, err)
+		return "", fmt.Errorf("reading %q: %w", args.Path, err)
 	}
 	defer f.Close()
 
 	if binary, err := isProbablyBinary(f); err != nil {
-		return "", fmt.Errorf("lecture de %q: %w", args.Path, err)
+		return "", fmt.Errorf("reading %q: %w", args.Path, err)
 	} else if binary {
 		// Un PDF/image/exécutable/archive lu comme "texte" produirait un
 		// résultat illisible (octets bruts, flux compressés...) tout en
 		// consommant une part significative — parfois la totalité — du
 		// contexte pour rien : observé en pratique avec un PDF de plusieurs
 		// Mo. Mieux vaut le refuser explicitement que de renvoyer ce bruit.
-		return "", fmt.Errorf("%q semble être un fichier binaire (contenu non textuel : PDF, image, exécutable, archive...), pas un fichier texte : read_file ne peut pas en extraire un contenu lisible tel quel, et le lire gaspillerait le contexte en octets bruts. Pour un PDF, essaie de le convertir d'abord en texte via run_shell (ex: pdftotext), si l'outil est disponible", args.Path)
+		return "", fmt.Errorf("%q appears to be a binary file (non-text content: PDF, image, executable, archive...), not a text file: read_file cannot extract readable content from it as is, and reading it would waste context on raw bytes. For a PDF, try converting it to text first via run_shell (e.g. pdftotext), if the tool is available", args.Path)
 	}
 
 	maxLines := t.MaxLines
@@ -183,14 +183,14 @@ func (t *ReadFileTool) readRange(f *os.File, args readFileArgs, maxLines, maxByt
 		byteCount += len(text) + 1
 	}
 	if err := scanner.Err(); err != nil {
-		return "", fmt.Errorf("lecture de %q: %w", args.Path, err)
+		return "", fmt.Errorf("reading %q: %w", args.Path, err)
 	}
 
 	if lineNum == 0 {
-		return "[fichier vide]", nil
+		return "[empty file]", nil
 	}
 	if len(lines) == 0 {
-		return fmt.Sprintf("[fichier de %d ligne(s) ; offset %d au-delà de la fin, rien à lire]", lineNum, startLine), nil
+		return fmt.Sprintf("[file of %d line(s); offset %d is past the end, nothing to read]", lineNum, startLine), nil
 	}
 
 	content := strings.Join(lines, "\n")
@@ -202,9 +202,9 @@ func (t *ReadFileTool) readRange(f *os.File, args readFileArgs, maxLines, maxByt
 		return content, nil
 	}
 	if !hasMore {
-		return fmt.Sprintf("%s\n[lignes %d-%d : fin du fichier atteinte]", content, startLine, endLine), nil
+		return fmt.Sprintf("%s\n[lines %d-%d: end of file reached]", content, startLine, endLine), nil
 	}
-	return fmt.Sprintf("%s\n[lignes %d-%d ; suite disponible avec offset=%d]", content, startLine, endLine, endLine+1), nil
+	return fmt.Sprintf("%s\n[lines %d-%d; more available with offset=%d]", content, startLine, endLine, endLine+1), nil
 }
 
 // searchBlock regroupe une ou plusieurs lignes correspondantes proches (leurs
@@ -222,7 +222,7 @@ type searchBlock struct {
 func (t *ReadFileTool) searchFile(f *os.File, args readFileArgs) (string, error) {
 	re, err := regexp.Compile(args.Search)
 	if err != nil {
-		return "", fmt.Errorf("motif de recherche invalide (syntaxe RE2/Go attendue) : %w", err)
+		return "", fmt.Errorf("invalid search pattern (RE2/Go syntax expected): %w", err)
 	}
 
 	maxSearchLines := t.MaxSearchLines
@@ -240,16 +240,16 @@ func (t *ReadFileTool) searchFile(f *os.File, args readFileArgs) (string, error)
 	var allLines []string
 	for scanner.Scan() {
 		if len(allLines) >= maxSearchLines {
-			return "", fmt.Errorf("%q dépasse %d lignes : trop volumineux pour \"search\" (qui doit lire tout le fichier pour trouver les correspondances) — utilise run_shell (ex: grep) directement à la place", args.Path, maxSearchLines)
+			return "", fmt.Errorf("%q exceeds %d lines: too large for \"search\" (which has to read the whole file to find matches) — use run_shell (e.g. grep) directly instead", args.Path, maxSearchLines)
 		}
 		allLines = append(allLines, scanner.Text())
 	}
 	if err := scanner.Err(); err != nil {
-		return "", fmt.Errorf("lecture de %q: %w", args.Path, err)
+		return "", fmt.Errorf("reading %q: %w", args.Path, err)
 	}
 
 	if len(allLines) == 0 {
-		return "[fichier vide]", nil
+		return "[empty file]", nil
 	}
 
 	var blocks []searchBlock
@@ -272,7 +272,7 @@ func (t *ReadFileTool) searchFile(f *os.File, args readFileArgs) (string, error)
 	}
 
 	if matchCount == 0 {
-		return fmt.Sprintf("[0 correspondance pour %q dans %q (%d ligne(s) lues)]", args.Search, args.Path, len(allLines)), nil
+		return fmt.Sprintf("[0 matches for %q in %q (%d line(s) read)]", args.Search, args.Path, len(allLines)), nil
 	}
 
 	maxLines := t.MaxLines
@@ -285,7 +285,7 @@ func (t *ReadFileTool) searchFile(f *os.File, args readFileArgs) (string, error)
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d correspondance(s) pour %q dans %q :\n", matchCount, args.Search, args.Path)
+	fmt.Fprintf(&b, "%d match(es) for %q in %q:\n", matchCount, args.Search, args.Path)
 	emittedLines := 0
 	blocksShown := 0
 	for _, block := range blocks {
@@ -293,7 +293,7 @@ func (t *ReadFileTool) searchFile(f *os.File, args readFileArgs) (string, error)
 		if emittedLines+blockLines > maxLines || b.Len() > maxBytes {
 			break
 		}
-		fmt.Fprintf(&b, "\n--- lignes %d-%d ---\n", block.start+1, block.end+1)
+		fmt.Fprintf(&b, "\n--- lines %d-%d ---\n", block.start+1, block.end+1)
 		for i := block.start; i <= block.end; i++ {
 			marker := " "
 			if block.matches[i] {
@@ -306,7 +306,7 @@ func (t *ReadFileTool) searchFile(f *os.File, args readFileArgs) (string, error)
 	}
 
 	if blocksShown < len(blocks) {
-		fmt.Fprintf(&b, "\n[%d/%d passage(s) affiché(s) — motif trop fréquent pour tout montrer, précise-le pour réduire les correspondances]", blocksShown, len(blocks))
+		fmt.Fprintf(&b, "\n[%d/%d passage(s) shown — pattern too frequent to show everything, make it more specific to reduce matches]", blocksShown, len(blocks))
 	}
 
 	return strings.TrimRight(b.String(), "\n"), nil

@@ -131,7 +131,7 @@ func TestLoadSkillRebuildsPlan(t *testing.T) {
 		t.Errorf("la skill est lue : elle ne doit plus figurer au plan :\n%s", newPlan)
 	}
 	old := conv.Messages[0].Content
-	if !strings.Contains(old, "périmé") || strings.Contains(old, "load_skill name=facturation") {
+	if !strings.Contains(old, "outdated") || strings.Contains(old, "load_skill name=facturation") {
 		t.Errorf("l'ancien plan doit être marqué périmé : %q", old)
 	}
 	if ontology.StripRecall(old) != "fais la facture" {

@@ -50,7 +50,7 @@ func runDirectCommand(ctx context.Context, line string) (string, error) {
 	out, err := cmd.CombinedOutput()
 	output := string(out)
 	if len(output) > directMaxOutput {
-		output = output[:directMaxOutput] + "\n[sortie tronquée]"
+		output = output[:directMaxOutput] + "\n[output truncated]"
 	}
 	if err != nil && ctx.Err() != nil {
 		err = ctx.Err()
@@ -62,17 +62,17 @@ func runDirectCommand(ctx context.Context, line string) (string, error) {
 // erreur) en un message utilisateur pour la conversation.
 func formatDirectContext(line string, output string, err error) string {
 	var b strings.Builder
-	b.WriteString("[commande directe exécutée par l'utilisateur, sans passer par le modèle]\n")
+	b.WriteString("[direct command run by the user, without going through the model]\n")
 	b.WriteString(line)
 	b.WriteString("\n")
 	if err != nil {
-		fmt.Fprintf(&b, "Erreur : %v\n", err)
+		fmt.Fprintf(&b, "Error: %v\n", err)
 	}
 	if out := strings.TrimRight(output, "\n"); out != "" {
 		b.WriteString(out)
 		b.WriteString("\n")
 	} else if err == nil {
-		b.WriteString("(aucune sortie)\n")
+		b.WriteString("(no output)\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
