@@ -255,7 +255,7 @@ func fetchWithChromeCDP(ctx context.Context, bin, target string, maxMediaBytes i
 	// chromeProfileMu, et la fenêtre visible doit être fermée avant.
 	userDataDir := browserProfileDir()
 	if err := os.MkdirAll(userDataDir, 0o700); err != nil {
-		return browserFetchResult{}, fmt.Errorf("création du profil Chrome %q: %w", userDataDir, err)
+		return browserFetchResult{}, fmt.Errorf("creating Chrome profile %q: %w", userDataDir, err)
 	}
 	chromeProfileMu.Lock()
 	defer chromeProfileMu.Unlock()
@@ -295,13 +295,13 @@ func fetchWithChromeCDP(ctx context.Context, bin, target string, maxMediaBytes i
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	toChromeR, toChromeW, err := os.Pipe()
 	if err != nil {
-		return browserFetchResult{}, fmt.Errorf("tube de debug Chrome: %w", err)
+		return browserFetchResult{}, fmt.Errorf("Chrome debug pipe: %w", err)
 	}
 	fromChromeR, fromChromeW, err := os.Pipe()
 	if err != nil {
 		toChromeR.Close()
 		toChromeW.Close()
-		return browserFetchResult{}, fmt.Errorf("tube de debug Chrome: %w", err)
+		return browserFetchResult{}, fmt.Errorf("Chrome debug pipe: %w", err)
 	}
 	cmd.ExtraFiles = []*os.File{toChromeR, fromChromeW} // fd 3 (lu par Chrome), fd 4 (écrit par Chrome)
 	pipe := &pipeTransport{w: toChromeW, r: fromChromeR, br: bufio.NewReaderSize(fromChromeR, 64<<10)}
@@ -309,7 +309,7 @@ func fetchWithChromeCDP(ctx context.Context, bin, target string, maxMediaBytes i
 	if err := cmd.Start(); err != nil {
 		toChromeR.Close()
 		fromChromeW.Close()
-		return browserFetchResult{}, fmt.Errorf("démarrage de %s: %w (le sandbox Chrome est actif : il requiert les user namespaces et un utilisateur non-root ; lancer le bot sous le compte « llm » ou dans un conteneur autorisant les user namespaces)", bin, err)
+		return browserFetchResult{}, fmt.Errorf("starting %s: %w (the Chrome sandbox is active: it requires user namespaces and a non-root user; run the bot under the \"llm\" account or in a container allowing user namespaces)", bin, err)
 	}
 	// Côté Chrome seulement : le processus en détient sa propre copie.
 	toChromeR.Close()
@@ -346,13 +346,13 @@ func fetchWithChromeCDP(ctx context.Context, bin, target string, maxMediaBytes i
 	}
 	raw, err := browser.call("Target.attachToTarget", map[string]any{"targetId": targetID, "flatten": true}, func(cdpMessage) {})
 	if err != nil {
-		return browserFetchResult{}, fmt.Errorf("attache à la page: %w", err)
+		return browserFetchResult{}, fmt.Errorf("attaching to the page: %w", err)
 	}
 	var att struct {
 		SessionID string `json:"sessionId"`
 	}
 	if err := json.Unmarshal(raw, &att); err != nil || att.SessionID == "" {
-		return browserFetchResult{}, fmt.Errorf("réponse Target.attachToTarget invalide")
+		return browserFetchResult{}, fmt.Errorf("invalid Target.attachToTarget response")
 	}
 	sess := newCDPSession(pipe)
 	sess.sessionID = att.SessionID
@@ -376,13 +376,13 @@ func fetchWithChromeCDP(ctx context.Context, bin, target string, maxMediaBytes i
 func headlessUserAgentParams(browser *cdpSession) (map[string]any, error) {
 	raw, err := browser.call("Browser.getVersion", map[string]any{}, func(cdpMessage) {})
 	if err != nil {
-		return nil, fmt.Errorf("version de Chrome: %w", err)
+		return nil, fmt.Errorf("Chrome version: %w", err)
 	}
 	var v struct {
 		Product string `json:"product"` // "HeadlessChrome/131.0.6778.33"
 	}
 	if err := json.Unmarshal(raw, &v); err != nil {
-		return nil, fmt.Errorf("réponse Browser.getVersion invalide: %w", err)
+		return nil, fmt.Errorf("invalid Browser.getVersion response: %w", err)
 	}
 	_, full, _ := strings.Cut(v.Product, "/")
 	major, _, _ := strings.Cut(full, ".")
@@ -419,13 +419,13 @@ func userAgentParams(full, major string) map[string]any {
 func chromePageTargetCDP(browser *cdpSession) (string, error) {
 	raw, err := browser.call("Target.getTargets", map[string]any{}, func(cdpMessage) {})
 	if err != nil {
-		return "", fmt.Errorf("liste des cibles Chrome: %w", err)
+		return "", fmt.Errorf("Chrome target list: %w", err)
 	}
 	var res struct {
 		TargetInfos []cdpTarget `json:"targetInfos"`
 	}
 	if err := json.Unmarshal(raw, &res); err != nil {
-		return "", fmt.Errorf("réponse de liste des cibles Chrome invalide: %w", err)
+		return "", fmt.Errorf("invalid Chrome target list response: %w", err)
 	}
 	return pickPageTarget(res.TargetInfos)
 }
@@ -436,7 +436,7 @@ func pickPageTarget(targets []cdpTarget) (string, error) {
 			return t.ID, nil
 		}
 	}
-	return "", fmt.Errorf("aucune cible de type \"page\" trouvée parmi %d cible(s)", len(targets))
+	return "", fmt.Errorf("no target of type \"page\" found among %d target(s)", len(targets))
 }
 
 // driveChromeNavigation navigue vers target dans la page identifiée par
@@ -515,16 +515,16 @@ func driveChromeNavigation(sess *cdpSession, targetID, target string, maxMediaBy
 		ErrorText string `json:"errorText"`
 	}
 	if err := json.Unmarshal(navRaw, &navResult); err != nil {
-		return browserFetchResult{}, fmt.Errorf("réponse Page.navigate invalide: %w", err)
+		return browserFetchResult{}, fmt.Errorf("invalid Page.navigate response: %w", err)
 	}
 	if navResult.ErrorText != "" {
-		return browserFetchResult{}, fmt.Errorf("navigation échouée: %s", navResult.ErrorText)
+		return browserFetchResult{}, fmt.Errorf("navigation failed: %s", navResult.ErrorText)
 	}
 
 	for !docReady {
 		msg, err := sess.next()
 		if err != nil {
-			return browserFetchResult{}, fmt.Errorf("attente de la réponse réseau de %q: %w", target, err)
+			return browserFetchResult{}, fmt.Errorf("waiting for the network response of %q: %w", target, err)
 		}
 		if msg.Method != "" {
 			onEvent(msg)
@@ -540,7 +540,7 @@ func driveChromeNavigation(sess *cdpSession, targetID, target string, maxMediaBy
 		// éviter de le rapatrier pour rien quand on sait déjà qu'il est trop
 		// gros.
 		if docContentLength > int64(maxMediaBytes) {
-			return browserFetchResult{}, fmt.Errorf("média (%s) trop volumineux (%d octets > %d), non téléchargé", docMimeType, docContentLength, maxMediaBytes)
+			return browserFetchResult{}, fmt.Errorf("media (%s) too large (%d bytes > %d), not downloaded", docMimeType, docContentLength, maxMediaBytes)
 		}
 
 		bodyRaw, err := sess.call("Network.getResponseBody", map[string]any{"requestId": docRequestID}, onEvent)
@@ -552,20 +552,20 @@ func driveChromeNavigation(sess *cdpSession, targetID, target string, maxMediaBy
 			Base64Encoded bool   `json:"base64Encoded"`
 		}
 		if err := json.Unmarshal(bodyRaw, &body); err != nil {
-			return browserFetchResult{}, fmt.Errorf("réponse Network.getResponseBody invalide: %w", err)
+			return browserFetchResult{}, fmt.Errorf("invalid Network.getResponseBody response: %w", err)
 		}
 		mediaBody := []byte(body.Body)
 		if body.Base64Encoded {
 			mediaBody, err = base64.StdEncoding.DecodeString(body.Body)
 			if err != nil {
-				return browserFetchResult{}, fmt.Errorf("décodage du corps du média (base64): %w", err)
+				return browserFetchResult{}, fmt.Errorf("decoding the media body (base64): %w", err)
 			}
 		}
 		// Garde-fou pour le cas où Content-Length était absent ou mensonger
 		// (ex: réponse en chunked-encoding) : docContentLength ci-dessus ne
 		// couvre alors rien.
 		if len(mediaBody) > maxMediaBytes {
-			return browserFetchResult{}, fmt.Errorf("média (%s) trop volumineux (%d octets > %d), non téléchargé", docMimeType, len(mediaBody), maxMediaBytes)
+			return browserFetchResult{}, fmt.Errorf("media (%s) too large (%d bytes > %d), not downloaded", docMimeType, len(mediaBody), maxMediaBytes)
 		}
 		return browserFetchResult{mediaBody: mediaBody, mediaContentType: docMimeType}, nil
 	}
@@ -573,7 +573,7 @@ func driveChromeNavigation(sess *cdpSession, targetID, target string, maxMediaBy
 	for !pageLoaded {
 		msg, err := sess.next()
 		if err != nil {
-			return browserFetchResult{}, fmt.Errorf("attente du chargement de la page %q: %w", target, err)
+			return browserFetchResult{}, fmt.Errorf("waiting for page %q to load: %w", target, err)
 		}
 		if msg.Method != "" {
 			onEvent(msg)
@@ -601,7 +601,7 @@ func driveChromeNavigation(sess *cdpSession, targetID, target string, maxMediaBy
 		} `json:"exceptionDetails"`
 	}
 	if err := json.Unmarshal(evalRaw, &evalResult); err != nil {
-		return browserFetchResult{}, fmt.Errorf("réponse Runtime.evaluate invalide: %w", err)
+		return browserFetchResult{}, fmt.Errorf("invalid Runtime.evaluate response: %w", err)
 	}
 	if evalResult.ExceptionDetails != nil {
 		return browserFetchResult{}, fmt.Errorf("Runtime.evaluate: %s", evalResult.ExceptionDetails.Text)

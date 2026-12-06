@@ -33,7 +33,7 @@ func (s *Store) mustFind(ctx context.Context, name string) (*graph.Node, error) 
 		return nil, err
 	}
 	if n == nil {
-		return nil, fmt.Errorf("concept %q introuvable", cleanName(name))
+		return nil, fmt.Errorf("concept %q not found", cleanName(name))
 	}
 	return n, nil
 }
@@ -44,7 +44,7 @@ func (s *Store) UpdateConcept(ctx context.Context, name string, u ConceptUpdate)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if u.NewName == nil && u.Type == nil && u.Description == nil {
-		return "", fmt.Errorf("rien à modifier : donne new_name, type ou description")
+		return "", fmt.Errorf("nothing to modify: give new_name, type or description")
 	}
 	node, err := s.mustFind(ctx, name)
 	if err != nil {
@@ -63,7 +63,7 @@ func (s *Store) UpdateConcept(ctx context.Context, name string, u ConceptUpdate)
 		if other, err := s.findByKey(ctx, nk); err != nil {
 			return "", err
 		} else if other != nil && other.ID != node.ID {
-			return "", fmt.Errorf("le concept %q existe déjà : un renommage créerait un doublon", other.Name)
+			return "", fmt.Errorf("concept %q already exists: a rename would create a duplicate", other.Name)
 		}
 		node.Name = nn
 		props["key"] = nk
@@ -129,7 +129,7 @@ func (s *Store) findEdge(ctx context.Context, source, relation, target string) (
 	err = s.query(ctx, `SELECT id FROM edges WHERE source_id = ?1 AND target_id = ?2 AND type = ?3 LIMIT 1`,
 		[]any{sn.ID, tn.ID, typ}, func(st *sqlite.Stmt) error { id = st.ColumnInt64(0); return nil })
 	if err == nil && id < 0 {
-		err = fmt.Errorf("relation %s --%s--> %s introuvable", sn.Name, typ, tn.Name)
+		err = fmt.Errorf("relation %s --%s--> %s not found", sn.Name, typ, tn.Name)
 	}
 	return id, sn.ID, tn.ID, typ, err
 }
@@ -151,7 +151,7 @@ func (s *Store) UpdateRelation(ctx context.Context, source, relation, target str
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if u.NewSource == "" && u.NewRelation == "" && u.NewTarget == "" {
-		return "", fmt.Errorf("rien à modifier : donne new_source, new_relation ou new_target")
+		return "", fmt.Errorf("nothing to modify: give new_source, new_relation or new_target")
 	}
 	id, src, dst, typ, err := s.findEdge(ctx, source, relation, target)
 	if err != nil {
@@ -179,12 +179,12 @@ func (s *Store) UpdateRelation(ctx context.Context, source, relation, target str
 		typ = t
 	}
 	if src == dst {
-		return "", fmt.Errorf("une relation ne peut pas relier un concept à lui-même")
+		return "", fmt.Errorf("a relation cannot link a concept to itself")
 	}
 	if exists, err := s.edgeExists(ctx, src, dst, typ); err != nil {
 		return "", err
 	} else if exists {
-		return "", fmt.Errorf("cette relation existe déjà")
+		return "", fmt.Errorf("this relation already exists")
 	}
 	// UpdateEdge ne modifie pas les extrémités : recréation (la confiance
 	// de la relation est conservée).

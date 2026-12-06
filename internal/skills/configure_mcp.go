@@ -6,85 +6,85 @@ const configureMCPSkillDir = "configure-mcp"
 
 const configureMCPSkillContent = `---
 name: configure-mcp
-description: Guide l'utilisateur pour déclarer un serveur MCP (Model Context Protocol) dans la configuration du bot. À utiliser quand il veut ajouter, modifier, désactiver ou dépanner un serveur MCP, ou donner au bot de nouveaux outils via MCP.
+description: Guides the user in declaring an MCP (Model Context Protocol) server in the bot's configuration. Use when they want to add, modify, disable or troubleshoot an MCP server, or give the bot new tools via MCP.
 ---
-# Configurer un serveur MCP
+# Configuring an MCP server
 
-Les serveurs MCP sont déclarés dans le fichier ` + "`.bot_mcp.json`" + ` à la racine du
-workspace. Leurs outils apparaissent au prochain démarrage du bot sous le nom
-` + "`mcp_<serveur>_<outil>`" + `.
+MCP servers are declared in the ` + "`.bot_mcp.json`" + ` file at the root of the
+workspace. Their tools appear at the next bot startup under the name
+` + "`mcp_<server>_<tool>`" + `.
 
-**Tes outils fichiers (create_file/edit_file/read_file) refusent ce fichier**
-(protégé : il déclare des commandes lancées sous l'identité réelle). Tu
-l'écris toi-même avec **run_shell en ` + "`as_real_user: true`" + `** : l'utilisateur voit la
-commande exacte et la confirme. Pas d'autre contournement (pas de run_shell
-sandboxé, qui échouerait ou produirait un fichier rejeté au chargement).
+**Your file tools (create_file/edit_file/read_file) refuse this file**
+(protected: it declares commands launched under the real identity). You write
+it yourself with **run_shell with ` + "`as_real_user: true`" + `**: the user sees the exact
+command and confirms it. No other workaround (no sandboxed run_shell, which
+would fail or produce a file rejected at load time).
 
-**Écriture** (chemin complet du workspace dans ton prompt système) : fichier
-entier, créé avec des droits 0600 et appartenant à l'utilisateur réel, par ex. :
+**Writing** (full workspace path is in your system prompt): whole file,
+created with 0600 permissions and owned by the real user, e.g.:
 
 ` + "```" + `
 umask 077 && cat > <workspace>/.bot_mcp.json <<'EOF'
-{ ... JSON complet ... }
+{ ... complete JSON ... }
 EOF
 ` + "```" + `
 
-Un seul appel ` + "`as_real_user`" + ` suffit (pas de ` + "`as_real_user_window`" + `). Si le fichier
-existe déjà, lis-le d'abord (` + "`cat <workspace>/.bot_mcp.json`" + ` en as_real_user), fusionne
-(ajoute/modifie l'entrée dans ` + "`mcpServers`" + ` sans écraser les autres), puis réécris
-le fichier entier. Vérifie ensuite la validité (` + "`python3 -m json.tool <fichier>`" + `,
-as_real_user aussi). Ne réaffiche jamais le contenu du fichier : il peut
-contenir des secrets (` + "`env`" + `/` + "`headers`" + `).
+A single ` + "`as_real_user`" + ` call is enough (no ` + "`as_real_user_window`" + `). If the file
+already exists, read it first (` + "`cat <workspace>/.bot_mcp.json`" + ` with as_real_user), merge
+(add/modify the entry in ` + "`mcpServers`" + ` without overwriting the others), then rewrite
+the whole file. Then check validity (` + "`python3 -m json.tool <file>`" + `,
+as_real_user too). Never display the file's content again: it may contain
+secrets (` + "`env`" + `/` + "`headers`" + `).
 
-**N'écris JAMAIS la configuration dans un autre fichier** (pas de
-` + "`.mcp_config.json`" + `, ni de fichier « server » avec clientId/scopes...) : le bot
-ne lit que ` + "`.bot_mcp.json`" + ` et ignorerait silencieusement tout autre fichier.
+**NEVER write the configuration in another file** (no
+` + "`.mcp_config.json`" + `, nor a "server" file with clientId/scopes...): the bot
+only reads ` + "`.bot_mcp.json`" + ` and would silently ignore any other file.
 
-**OAuth** : pour un serveur distant qui exige OAuth (Slack, Notion...), ajoute
-un objet ` + "`oauth`" + ` au serveur (jamais d'en-tête Authorization en plus). Le bot fait
-lui-même le flux (code + PKCE) : au prochain ` + "`./bot chat`" + `, il affiche une URL et
-ouvre le navigateur ; les jetons sont stockés (et rafraîchis) dans
-` + "`.bot_mcp_tokens.json`" + `. En mode mail, seuls les jetons déjà obtenus servent :
-dis à l'utilisateur d'autoriser d'abord une fois en mode chat.
-- ` + "`\"oauth\": {}`" + ` suffit si le serveur annonce ses métadonnées et accepte
-  l'enregistrement dynamique de client.
-- Sinon, client pré-enregistré chez le fournisseur : ` + "`clientId`" + `, ` + "`clientSecret`" + `,
-  ` + "`scopes`" + ` (liste) et ` + "`callbackPort`" + ` (port local fixe ; l'URL de redirection
-  ` + "`http://localhost:<port>/callback`" + ` doit être déclarée chez le fournisseur).
-  Si la découverte échoue : ` + "`authorizationUrl`" + ` + ` + "`tokenUrl`" + `.
-Ne mets jamais clientId/clientSecret/scopes dans un autre fichier que
-` + "`.bot_mcp.json`" + `, sous la clé ` + "`oauth`" + ` du serveur.
+**OAuth**: for a remote server that requires OAuth (Slack, Notion...), add
+an ` + "`oauth`" + ` object to the server (never an Authorization header in addition). The
+bot runs the flow itself (code + PKCE): at the next ` + "`./bot chat`" + `, it prints a URL
+and opens the browser; tokens are stored (and refreshed) in
+` + "`.bot_mcp_tokens.json`" + `. In mail mode, only tokens already obtained are used:
+tell the user to authorize once in chat mode first.
+- ` + "`\"oauth\": {}`" + ` is enough if the server advertises its metadata and accepts
+  dynamic client registration.
+- Otherwise, client pre-registered with the provider: ` + "`clientId`" + `, ` + "`clientSecret`" + `,
+  ` + "`scopes`" + ` (list) and ` + "`callbackPort`" + ` (fixed local port; the redirect URL
+  ` + "`http://localhost:<port>/callback`" + ` must be declared with the provider).
+  If discovery fails: ` + "`authorizationUrl`" + ` + ` + "`tokenUrl`" + `.
+Never put clientId/clientSecret/scopes in a file other than
+` + "`.bot_mcp.json`" + `, under the server's ` + "`oauth`" + ` key.
 
-## Étapes
+## Steps
 
-1. **Demande ce qu'il veut brancher** (accès fichiers, GitHub, base de
-   données, navigateur...) et s'il connaît le serveur MCP voulu (sa
-   documentation donne presque toujours la commande de lancement ou l'URL).
-2. **Identifie le transport** :
-   - serveur local lancé par une commande (le plus courant, ex: ` + "`npx`" + `,
-     ` + "`uvx`" + `, un binaire) → champs ` + "`command`" + ` et ` + "`args`" + ` ;
-   - serveur distant HTTP (Streamable HTTP) → champ ` + "`url`" + `.
-   Exactement un des deux par serveur.
-3. **Vérifie les prérequis** avec run_shell si besoin, ex: ` + "`which npx`" + ` ou
-   ` + "`which uvx`" + ` (le lanceur doit être installé et dans le PATH du bot).
-4. **Secrets** : jetons/clés API vont dans ` + "`env`" + ` (stdio) ou ` + "`headers`" + ` (http).
-   Ne les demande pas dans la conversation si l'utilisateur peut les mettre
-   lui-même ; rappelle-lui de ne jamais les partager ailleurs.
-5. **Écris le JSON complet** (fichier entier, pas un fragment) comme décrit
-   plus haut (run_shell as_real_user), en fusionnant avec l'existant.
-6. **Redémarrage** : le bot charge la configuration une seule fois, au
-   démarrage. Après modification, il faut quitter et relancer ` + "`./bot chat`" + `.
-   Un avertissement ` + "`MCP \"nom\": ...`" + ` s'affiche au lancement si un serveur
-   échoue ; les autres continuent de fonctionner.
-7. **Vérifie** après redémarrage : les outils ` + "`mcp_<serveur>_*`" + ` doivent être
-   disponibles ; propose d'en tester un.
+1. **Ask what they want to connect** (file access, GitHub, database,
+   browser...) and whether they know the desired MCP server (its
+   documentation almost always gives the launch command or the URL).
+2. **Identify the transport**:
+   - local server launched by a command (the most common, e.g. ` + "`npx`" + `,
+     ` + "`uvx`" + `, a binary) → ` + "`command`" + ` and ` + "`args`" + ` fields;
+   - remote HTTP server (Streamable HTTP) → ` + "`url`" + ` field.
+   Exactly one of the two per server.
+3. **Check prerequisites** with run_shell if needed, e.g. ` + "`which npx`" + ` or
+   ` + "`which uvx`" + ` (the launcher must be installed and in the bot's PATH).
+4. **Secrets**: tokens/API keys go in ` + "`env`" + ` (stdio) or ` + "`headers`" + ` (http).
+   Do not ask for them in the conversation if the user can put them
+   themselves; remind them never to share them elsewhere.
+5. **Write the complete JSON** (whole file, not a fragment) as described
+   above (run_shell as_real_user), merging with the existing content.
+6. **Restart**: the bot loads the configuration only once, at startup.
+   After a change, quit and relaunch ` + "`./bot chat`" + `.
+   A ` + "`MCP \"name\": ...`" + ` warning is shown at launch if a server
+   fails; the others keep working.
+7. **Verify** after restart: the ` + "`mcp_<server>_*`" + ` tools must be
+   available; offer to test one.
 
 ## Format
 
 ` + "```" + `json
 {
   "mcpServers": {
-    "fichiers": {
+    "files": {
       "command": "npx",
       "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/user/docs"]
     },
@@ -93,8 +93,8 @@ Ne mets jamais clientId/clientSecret/scopes dans un autre fichier que
       "args": ["-y", "@modelcontextprotocol/server-github"],
       "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_..."}
     },
-    "distant": {
-      "url": "https://exemple.org/mcp",
+    "remote": {
+      "url": "https://example.org/mcp",
       "headers": {"Authorization": "Bearer ..."},
       "timeout": "2m"
     },
@@ -102,29 +102,28 @@ Ne mets jamais clientId/clientSecret/scopes dans un autre fichier que
       "url": "https://mcp.slack.com/mcp",
       "oauth": {"clientId": "...", "clientSecret": "...", "scopes": ["channels:history"], "callbackPort": 3118}
     },
-    "ancien": {"command": "mon-serveur", "disabled": true}
+    "old": {"command": "my-server", "disabled": true}
   }
 }
 ` + "```" + `
 
-Champs par serveur : ` + "`command`" + `, ` + "`args`" + `, ` + "`env`" + `, ` + "`cwd`" + ` (stdio) ; ` + "`url`" + `,
-` + "`headers`" + `, ` + "`oauth`" + ` (http) ; ` + "`timeout`" + ` (durée max d'un appel d'outil, défaut 60s) ;
-` + "`disabled`" + ` (true = déclaré mais ignoré). Le nom du serveur : lettres, chiffres,
-` + "`_`" + ` et ` + "`-`" + `, 32 caractères max. Tout autre champ est refusé (le fichier
-entier est alors ignoré, avec un avertissement).
+Fields per server: ` + "`command`" + `, ` + "`args`" + `, ` + "`env`" + `, ` + "`cwd`" + ` (stdio); ` + "`url`" + `,
+` + "`headers`" + `, ` + "`oauth`" + ` (http); ` + "`timeout`" + ` (max duration of a tool call, default 60s);
+` + "`disabled`" + ` (true = declared but ignored). Server name: letters, digits,
+` + "`_`" + ` and ` + "`-`" + `, 32 characters max. Any other field is rejected (the whole
+file is then ignored, with a warning).
 
-## Dépannage
+## Troubleshooting
 
-- **Aucun outil mcp_* après redémarrage** : le fichier est-il bien nommé
-  ` + "`.bot_mcp.json`" + ` (point initial) à la racine du workspace, JSON valide, et
-  appartenant à l'utilisateur (pas un lien symbolique) ? Regarde le message
-  d'avertissement au lancement.
-- **« lancement de ... : executable file not found »** : ` + "`command`" + ` introuvable
-  dans le PATH ; utilise un chemin absolu ou installe le lanceur.
-- **Serveur lent au démarrage** : la connexion est abandonnée après 30s
-  (premier ` + "`npx -y`" + ` qui télécharge le paquet) ; relance une fois le paquet en cache.
-- **Erreur HTTP 401/403** : vérifie le jeton dans ` + "`headers`" + `.
-- **« autorisation OAuth requise »** : lancer ` + "`./bot chat`" + ` et autoriser dans le navigateur.
-  Pour réautoriser de zéro, l'utilisateur supprime l'entrée du serveur dans
+- **No mcp_* tool after restart**: is the file really named
+  ` + "`.bot_mcp.json`" + ` (leading dot) at the workspace root, valid JSON, and
+  owned by the user (not a symlink)? Look at the warning message at launch.
+- **"executable file not found"** when launching: ` + "`command`" + ` not found
+  in the PATH; use an absolute path or install the launcher.
+- **Server slow to start**: the connection is abandoned after 30s
+  (first ` + "`npx -y`" + ` downloading the package); retry once the package is cached.
+- **HTTP error 401/403**: check the token in ` + "`headers`" + `.
+- **"OAuth authorization required"**: run ` + "`./bot chat`" + ` and authorize in the browser.
+  To reauthorize from scratch, the user deletes the server's entry in
   ` + "`.bot_mcp_tokens.json`" + `.
 `

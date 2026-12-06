@@ -529,7 +529,7 @@ func TestBrowserFetchCallFailsExplicitlyOnOversizedMedia(t *testing.T) {
 	if err == nil {
 		t.Fatal("attendu une erreur (média trop volumineux)")
 	}
-	if !strings.Contains(err.Error(), "volumineux") {
+	if !strings.Contains(err.Error(), "too large") {
 		t.Fatalf("erreur = %q, attendu qu'elle mentionne la taille excessive", err.Error())
 	}
 }
@@ -548,7 +548,7 @@ func TestBrowserFetchPaginationAndSearchUseCache(t *testing.T) {
 	// Appel simple : n'utilise PAS le cache (il tenterait un vrai navigateur),
 	// donc on part directement de la deuxième portion.
 	next, err := tool.Call(context.Background(), args(`,"offset":1000`))
-	if err != nil || strings.Contains(next, "Aucune") || !strings.Contains(next, `"offset": 2000`) {
+	if err != nil || strings.Contains(next, "No line matches") || !strings.Contains(next, `"offset": 2000`) {
 		t.Fatalf("portion suivante : err=%v, sortie=%q", err, next)
 	}
 	found, err := tool.Call(context.Background(), args(`,"search":"(?i)breaking change"`))

@@ -87,15 +87,15 @@ func (r *Registry) Call(ctx context.Context, name, argsJSON string) (result stri
 	// terminal en mode brut) : il devient une erreur d'outil, que le modèle voit.
 	defer func() {
 		if rec := recover(); rec != nil {
-			result, err = "", fmt.Errorf("panic dans l'outil %q: %v", name, rec)
+			result, err = "", fmt.Errorf("panic in tool %q: %v", name, rec)
 		}
 	}()
 	if r == nil {
-		return "", fmt.Errorf("outil %q inconnu (aucun outil enregistré)", name)
+		return "", fmt.Errorf("unknown tool %q (no tool registered)", name)
 	}
 	t, ok := r.tools[name]
 	if !ok {
-		return "", fmt.Errorf("outil %q inconnu", name)
+		return "", fmt.Errorf("unknown tool %q", name)
 	}
 	return t.Call(ctx, argsJSON)
 }
@@ -112,7 +112,7 @@ func decodeArgs(argsJSON string, dst any) error {
 	dec := json.NewDecoder(strings.NewReader(argsJSON))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return fmt.Errorf("arguments invalides: %w", err)
+		return fmt.Errorf("invalid arguments: %w", err)
 	}
 	return nil
 }
@@ -126,7 +126,7 @@ func decodeArgs(argsJSON string, dst any) error {
 // explicite.
 func requireAbsolutePath(paramName, path string) error {
 	if !filepath.IsAbs(path) {
-		return fmt.Errorf("paramètre %q invalide : %q n'est pas un chemin absolu (les chemins relatifs ne sont pas acceptés)", paramName, path)
+		return fmt.Errorf("invalid parameter %q: %q is not an absolute path (relative paths are not accepted)", paramName, path)
 	}
 	return nil
 }

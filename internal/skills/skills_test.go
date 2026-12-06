@@ -89,17 +89,19 @@ func TestEnsureDefaultsCreatesOwnSubdirectory(t *testing.T) {
 	}
 }
 
-// Summary doit instruire le modèle de lire une skill pertinente EN PREMIER
-// (avant tout autre outil/exploration), pas seulement "avant de l'utiliser"
-// — observé en pratique : cette dernière formulation laissait un modèle
-// tenter la tâche à sa façon (commandes à main levée) et ne consulter la
-// skill qu'après coup, voire jamais.
-func TestSummaryInstructsReadingSkillFirst(t *testing.T) {
+// Summary liste les skills sans rien imposer : c'est le plan qui dit quand en
+// charger une (load_skill).
+func TestSummaryListsSkillsWithoutForcing(t *testing.T) {
 	list := []Skill{{Name: "exemple", Description: "fait un truc", Path: "/chemin/SKILL.md"}}
 	got := Summary(list)
-	for _, want := range []string{"TOUTE PREMIÈRE action", "read_file", "/chemin/SKILL.md"} {
+	for _, want := range []string{"exemple", "fait un truc", "/chemin/SKILL.md"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("Summary() = %q, attendu qu'il contienne %q", got, want)
+		}
+	}
+	for _, bad := range []string{"TOUTE PREMIÈRE", "avant tout autre outil"} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("Summary() force l'usage d'une skill (%q) : %q", bad, got)
 		}
 	}
 }

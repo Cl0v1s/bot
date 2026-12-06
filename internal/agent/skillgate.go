@@ -171,17 +171,17 @@ func skillReminder(list []skills.Skill) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n\n[Rappel système, ne vient pas de l'utilisateur : cette demande relève probablement de ")
+	b.WriteString("\n\n[System reminder, not from the user: this request probably falls under ")
 	if len(list) == 1 {
-		b.WriteString("la skill suivante. ")
+		b.WriteString("the following skill. ")
 	} else {
-		b.WriteString("l'une des skills suivantes. ")
+		b.WriteString("one of the following skills. ")
 	}
-	b.WriteString("Avant tout autre outil, lis-la avec read_file sur le chemin indiqué, puis applique exactement ce qu'elle dit.")
+	b.WriteString("Before any other tool, read it with read_file on the given path, then apply exactly what it says.")
 	for _, s := range list {
 		b.WriteString("\n- " + s.Name)
 		if s.Description != "" {
-			b.WriteString(" : " + s.Description)
+			b.WriteString(": " + s.Description)
 		}
 		b.WriteString(" [" + s.Path + "]")
 	}
@@ -204,7 +204,7 @@ func commandNotFound(result string) bool {
 // pertinence ici : l'échec lui-même prouve que le modèle improvise.
 func commandNotFoundHint(list []skills.Skill) string {
 	var b strings.Builder
-	b.WriteString("\n\nCette commande n'existe pas : ne l'invente pas et ne la réessaie pas. Si la tâche est couverte par un outil du bot (browser_fetch...) ou par l'une des skills ci-dessous, lis la skill concernée avec read_file et suis-la à la lettre.")
+	b.WriteString("\n\nThis command does not exist: do not invent it and do not retry it. If the task is covered by one of the bot's tools (browser_fetch...) or by one of the skills below, read the relevant skill with read_file and follow it to the letter.")
 	if len(list) > 0 {
 		b.WriteString("\n")
 		b.WriteString(skills.Summary(list))
@@ -239,14 +239,14 @@ func announcedUnreadSkills(list []skills.Skill, note string, history []llm.Messa
 // d'appels quand le modèle a annoncé une skill sans la lire.
 func skillAnnouncedNudge(list []skills.Skill) string {
 	var b strings.Builder
-	b.WriteString("[harnais] appel non exécuté : tu as annoncé utiliser ")
+	b.WriteString("[harness] call not executed: you announced using ")
 	for i, s := range list {
 		if i > 0 {
 			b.WriteString(", ")
 		}
 		b.WriteString(s.Name)
 	}
-	b.WriteString(" mais ton appel d'outil n'a aucun rapport. Une skill n'est pas un outil : lis d'abord son fichier avec read_file, puis suis ses instructions.")
+	b.WriteString(" but your tool call is unrelated. A skill is not a tool: first read its file with read_file, then follow its instructions.")
 	for _, s := range list {
 		b.WriteString("\n- " + s.Name + " [" + s.Path + "]")
 	}

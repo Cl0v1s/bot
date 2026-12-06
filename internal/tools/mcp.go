@@ -39,7 +39,7 @@ func (t *MCPTool) Description() string {
 	if d == "" {
 		d = t.Info.Name
 	}
-	return fmt.Sprintf("[serveur MCP %q] %s", t.Client.Name, truncateRunes(d, mcpMaxDescRunes))
+	return fmt.Sprintf("[MCP server %q] %s", t.Client.Name, truncateRunes(d, mcpMaxDescRunes))
 }
 
 func (t *MCPTool) ParametersSchema() json.RawMessage {
@@ -109,7 +109,7 @@ func (t *MCPTool) Call(ctx context.Context, argsJSON string) (string, error) {
 		argsJSON = "{}"
 	}
 	if !json.Valid([]byte(argsJSON)) {
-		return "", fmt.Errorf("arguments invalides: JSON attendu")
+		return "", fmt.Errorf("invalid arguments: JSON expected")
 	}
 	return t.Client.CallTool(ctx, t.Info.Name, json.RawMessage(argsJSON))
 }
@@ -147,7 +147,7 @@ type MCPStatus struct {
 func (s MCPStatus) String() string {
 	switch {
 	case s.Disabled:
-		return fmt.Sprintf("- %s : désactivé", s.Name)
+		return fmt.Sprintf("- %s: disabled", s.Name)
 	case s.OK:
 		return fmt.Sprintf("✓ %s : fonctionne (%d outil(s))", s.Name, s.Tools)
 	default:

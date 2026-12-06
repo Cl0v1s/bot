@@ -53,7 +53,7 @@ func TestMathErrors(t *testing.T) {
 
 func TestMathRejectsUnknownArgument(t *testing.T) {
 	_, err := (&MathTool{}).Call(context.Background(), `{"expr":"1+1"}`)
-	if err == nil || !strings.Contains(err.Error(), "arguments invalides") {
+	if err == nil || !strings.Contains(err.Error(), "invalid arguments") {
 		t.Fatalf("err = %v", err)
 	}
 }

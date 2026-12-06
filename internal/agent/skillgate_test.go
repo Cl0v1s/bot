@@ -29,7 +29,7 @@ func TestSkillReminder(t *testing.T) {
 		t.Error("conversation vide : rien à compléter")
 	}
 	c.AddUser("rapport d'activité du jour")
-	if !c.AppendToLastUser(r) || !strings.Contains(c.Messages[0].Content, "rapport d'activité du jour\n\n[Rappel") {
+	if !c.AppendToLastUser(r) || !strings.Contains(c.Messages[0].Content, "rapport d'activité du jour\n\n[System reminder") {
 		t.Errorf("message = %q", c.Messages[0].Content)
 	}
 }

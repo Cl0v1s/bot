@@ -16,7 +16,7 @@ import (
 // (--append-system-prompt) à chaque appel : en mode -p, personne n'est là
 // pour répondre à une question, qui terminerait simplement l'exécution sans
 // que la tâche soit faite.
-const claudeNonInteractivePrompt = "Tu es exécuté en mode non interactif, piloté par un autre agent : personne ne peut répondre à tes questions. Ne pose AUCUNE question et ne demande aucune confirmation ni clarification. Fais directement la tâche demandée jusqu'au bout, en faisant toi-même les choix raisonnables quand quelque chose est ambigu. Termine par un résumé concis de ce que tu as fait, des choix que tu as faits, et de ce qui a éventuellement échoué ou reste à faire."
+const claudeNonInteractivePrompt = "You are running in non-interactive mode, driven by another agent: nobody can answer your questions. Ask NO questions and request no confirmation or clarification. Do the requested task directly, all the way through, making reasonable choices yourself when something is ambiguous. End with a concise summary of what you did, the choices you made, and anything that failed or remains to be done."
 
 // ClaudeTool délègue une tâche à Claude Code en mode non interactif
 // (`claude -p`), dans un répertoire de travail donné.
@@ -83,16 +83,16 @@ func (t *ClaudeTool) effectiveMaxTimeout() time.Duration {
 }
 
 func (t *ClaudeTool) Description() string {
-	return fmt.Sprintf("N'UTILISE CET OUTIL QUE si l'utilisateur te demande EXPLICITEMENT, dans son message, de faire appel à Claude Code (ex: \"demande à Claude\", \"lance Claude Code\", \"utilise run_claude\") — JAMAIS de ta propre initiative, même pour une tâche de code qui semble s'y prêter, même si tes autres outils échouent : dans ce cas, fais la tâche toi-même avec tes autres outils, ou explique le problème à l'utilisateur. Une demande de code ordinaire n'est PAS une demande d'utiliser Claude Code. Confie un problème à Claude Code, un agent de code autonome, en mode non interactif dans un répertoire donné : il fait la tâche directement, sans poser de question, et retourne sa réponse (ce qu'il a fait). Claude Code n'a AUCUNE connaissance de la conversation : \"prompt\" doit être un brief autonome qui présente le problème ou l'objectif de l'utilisateur et les éléments de contexte utiles (ce que l'utilisateur veut obtenir et pourquoi, fichiers/chemins/commandes/erreurs concernés, ce que tu as déjà constaté ou essayé, contraintes et préférences exprimées). Ne te contente pas de recopier le message de l'utilisateur, mais ne déforme pas son intention et n'invente rien : n'ajoute pas d'exigences qu'il n'a pas formulées. Une fois le résultat reçu, affiche à l'utilisateur la réponse de Claude Code telle quelle, en entier, sans la reformuler ni la résumer. Exécuté sous l'identité réelle de l'utilisateur, hors sandbox (mode de permissions %q). Timeout par défaut %s, ajustable via \"timeout_seconds\" jusqu'à %s. Chaque appel repart de zéro, sans mémoire des appels précédents.", t.permissionMode(), t.effectiveTimeout(), t.effectiveMaxTimeout())
+	return fmt.Sprintf("USE THIS TOOL ONLY if the user EXPLICITLY asks you, in their message, to call on Claude Code (e.g. \"ask Claude\", \"run Claude Code\", \"use run_claude\") — NEVER on your own initiative, even for a coding task that seems suited to it, even if your other tools fail: in that case, do the task yourself with your other tools, or explain the problem to the user. An ordinary coding request is NOT a request to use Claude Code. Hands a problem to Claude Code, an autonomous coding agent, in non-interactive mode in a given directory: it does the task directly, without asking questions, and returns its answer (what it did). Claude Code has NO knowledge of the conversation: \"prompt\" must be a self-contained brief presenting the user's problem or goal and the useful context (what the user wants to achieve and why, relevant files/paths/commands/errors, what you have already observed or tried, stated constraints and preferences). Do not merely copy the user's message, but do not distort their intent and do not invent anything: do not add requirements they did not state. Once the result is received, show the user Claude Code's answer as is, in full, without rephrasing or summarizing it. Runs under the user's real identity, outside the sandbox (permission mode %q). Default timeout %s, adjustable via \"timeout_seconds\" up to %s. Each call starts from scratch, with no memory of previous calls.", t.permissionMode(), t.effectiveTimeout(), t.effectiveMaxTimeout())
 }
 
 func (t *ClaudeTool) ParametersSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"prompt": {"type": "string", "description": "Brief autonome pour Claude Code : le problème ou l'objectif de l'utilisateur, plus les éléments de contexte utiles (fichiers, erreurs, ce qui a déjà été constaté ou essayé, contraintes). Claude Code ne voit pas la conversation. Ne déforme pas l'intention de l'utilisateur et n'invente pas d'exigences. N'appelle cet outil que si l'utilisateur a explicitement demandé de passer par Claude Code."},
-			"working_dir": {"type": "string", "description": "Chemin ABSOLU du répertoire dans lequel Claude Code travaille (typiquement la racine du dépôt concerné). Optionnel : par défaut, le répertoire de travail du bot."},
-			"timeout_seconds": {"type": "integer", "description": "Timeout pour cette tâche, en secondes. Optionnel, plafonné par la configuration.", "minimum": 1}
+			"prompt": {"type": "string", "description": "Self-contained brief for Claude Code: the user's problem or goal, plus the useful context (files, errors, what has already been observed or tried, constraints). Claude Code cannot see the conversation. Do not distort the user's intent and do not invent requirements. Call this tool only if the user explicitly asked to go through Claude Code."},
+			"working_dir": {"type": "string", "description": "ABSOLUTE path of the directory in which Claude Code works (typically the root of the relevant repository). Optional: defaults to the bot's working directory."},
+			"timeout_seconds": {"type": "integer", "description": "Timeout for this task, in seconds. Optional, capped by the configuration.", "minimum": 1}
 		},
 		"required": ["prompt"],
 		"additionalProperties": false
@@ -124,7 +124,7 @@ func (t *ClaudeTool) Call(ctx context.Context, argsJSON string) (string, error) 
 		return "", err
 	}
 	if strings.TrimSpace(args.Prompt) == "" {
-		return "", fmt.Errorf(`paramètre "prompt" requis`)
+		return "", fmt.Errorf(`parameter "prompt" required`)
 	}
 
 	workDir := args.WorkingDir
@@ -135,31 +135,31 @@ func (t *ClaudeTool) Call(ctx context.Context, argsJSON string) (string, error) 
 	} else if workDir = t.Dir; workDir == "" {
 		wd, err := os.Getwd()
 		if err != nil {
-			return "", fmt.Errorf("détermination du répertoire de travail: %w", err)
+			return "", fmt.Errorf("determining the working directory: %w", err)
 		}
 		workDir = wd
 	}
 	if info, err := os.Stat(workDir); err != nil || !info.IsDir() {
-		return "", fmt.Errorf("répertoire de travail %q introuvable ou invalide", workDir)
+		return "", fmt.Errorf("working directory %q not found or invalid", workDir)
 	}
 
 	if t.Perms != nil {
 		granted, err := t.Perms.RequestAccess(ctx, workDir, "exécution de Claude Code (run_claude) dans ce répertoire")
 		if err != nil {
-			return "", fmt.Errorf("vérification de l'accès à %q: %w", workDir, err)
+			return "", fmt.Errorf("checking access to %q: %w", workDir, err)
 		}
 		if !granted {
-			return "", fmt.Errorf("accès refusé au répertoire de travail %q — Claude Code non lancé", workDir)
+			return "", fmt.Errorf("access denied to working directory %q — Claude Code not launched", workDir)
 		}
 	}
 
 	if t.Confirm != nil {
 		granted, err := t.Confirm(ctx, args.Prompt, workDir)
 		if err != nil {
-			return "", fmt.Errorf("confirmation du lancement de Claude Code: %w", err)
+			return "", fmt.Errorf("confirming the launch of Claude Code: %w", err)
 		}
 		if !granted {
-			return "", fmt.Errorf("lancement de Claude Code refusé par l'utilisateur")
+			return "", fmt.Errorf("launch of Claude Code refused by the user")
 		}
 	}
 
@@ -203,15 +203,15 @@ func (t *ClaudeTool) Call(ctx context.Context, argsJSON string) (string, error) 
 	}
 	output := bytes.TrimSpace(stdout.Bytes())
 	var b strings.Builder
-	b.WriteString("Réponse de Claude Code (à afficher telle quelle à l'utilisateur, en entier, sans reformulation) :\n\n")
+	b.WriteString("Claude Code's answer (to be shown to the user as is, in full, without rephrasing):\n\n")
 	if len(output) > maxBytes {
 		// Garde la FIN plutôt que le début : le résumé final de Claude Code
 		// est ce qui compte.
-		b.WriteString("[... début de la réponse tronqué ...]\n")
+		b.WriteString("[... beginning of the answer truncated ...]\n")
 		output = output[len(output)-maxBytes:]
 	}
 	if len(output) == 0 {
-		b.WriteString("[aucune réponse]")
+		b.WriteString("[no answer]")
 	}
 	b.Write(output)
 	if runErr != nil {
@@ -219,14 +219,14 @@ func (t *ClaudeTool) Call(ctx context.Context, argsJSON string) (string, error) 
 			if len(errOut) > 4000 {
 				errOut = errOut[len(errOut)-4000:]
 			}
-			b.WriteString("\n\n[sortie d'erreur de Claude Code]\n")
+			b.WriteString("\n\n[Claude Code error output]\n")
 			b.Write(errOut)
 		}
 	}
 	if cctx.Err() == context.DeadlineExceeded {
-		b.WriteString(fmt.Sprintf("\n[Claude Code interrompu après %s (timeout) — des modifications partielles ont pu être faites dans %s]", timeout, workDir))
+		b.WriteString(fmt.Sprintf("\n[Claude Code interrupted after %s (timeout) — partial changes may have been made in %s]", timeout, workDir))
 	} else if runErr != nil {
-		b.WriteString(fmt.Sprintf("\n[Claude Code terminé avec erreur: %v]", runErr))
+		b.WriteString(fmt.Sprintf("\n[Claude Code finished with error: %v]", runErr))
 	}
 	return b.String(), nil
 }

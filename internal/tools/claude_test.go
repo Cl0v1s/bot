@@ -58,7 +58,7 @@ func TestClaudeToolReturnsStdoutOnlyOnSuccess(t *testing.T) {
 
 func TestClaudeToolIncludesStderrOnFailure(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "claude")
-	script := "#!/bin/sh\ncat >/dev/null\necho 'non authentifié' >&2\nexit 1\n"
+	script := "#!/bin/sh\ncat >/dev/null\necho 'not authenticated' >&2\nexit 1\n"
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestClaudeToolIncludesStderrOnFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
-	if !strings.Contains(out, "non authentifié") || !strings.Contains(out, "terminé avec erreur") {
+	if !strings.Contains(out, "not authenticated") || !strings.Contains(out, "finished with error") {
 		t.Errorf("sortie inattendue:\n%s", out)
 	}
 }
@@ -92,10 +92,10 @@ func TestClaudeToolRejectsRelativeDir(t *testing.T) {
 // l'utilisateur : la consigne doit figurer en tête de la description.
 func TestClaudeDescriptionRequiresExplicitUserRequest(t *testing.T) {
 	desc := (&ClaudeTool{}).Description()
-	if !strings.HasPrefix(desc, "N'UTILISE CET OUTIL QUE si l'utilisateur te demande EXPLICITEMENT") {
+	if !strings.HasPrefix(desc, "USE THIS TOOL ONLY if the user EXPLICITLY asks you") {
 		t.Fatalf("description sans la restriction en tête : %q", desc)
 	}
-	if !strings.Contains(desc, "JAMAIS de ta propre initiative") {
+	if !strings.Contains(desc, "NEVER on your own initiative") {
 		t.Fatalf("description sans l'interdiction d'initiative : %q", desc)
 	}
 }

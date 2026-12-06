@@ -16,7 +16,7 @@ import (
 var allowPrivateDestinations = false
 
 // errBlockedAddress : destination refusée par la protection SSRF.
-var errBlockedAddress = fmt.Errorf("adresse de destination interdite (privée, loopback ou link-local)")
+var errBlockedAddress = fmt.Errorf("destination address forbidden (private, loopback or link-local)")
 
 // blockedPrefixes complète les prédicats de net/netip (IsPrivate, IsLoopback,
 // IsLinkLocal...) avec des plages non couvertes par eux.
@@ -97,7 +97,7 @@ func checkPublicHost(ctx context.Context, host string) error {
 	}
 	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	if err != nil {
-		return fmt.Errorf("résolution de %q: %w", host, err)
+		return fmt.Errorf("resolving %q: %w", host, err)
 	}
 	for _, a := range addrs {
 		if isBlockedIP(a) {

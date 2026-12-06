@@ -37,10 +37,10 @@ type wsConn struct {
 func dialWebSocket(ctx context.Context, rawURL string) (*wsConn, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("URL WebSocket invalide %q: %w", rawURL, err)
+		return nil, fmt.Errorf("invalid WebSocket URL %q: %w", rawURL, err)
 	}
 	if u.Scheme != "ws" {
-		return nil, fmt.Errorf("schéma WebSocket %q non supporté (ws uniquement)", u.Scheme)
+		return nil, fmt.Errorf("WebSocket scheme %q not supported (ws only)", u.Scheme)
 	}
 	host := u.Host
 	if !strings.Contains(host, ":") {
@@ -50,7 +50,7 @@ func dialWebSocket(ctx context.Context, rawURL string) (*wsConn, error) {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "tcp", host)
 	if err != nil {
-		return nil, fmt.Errorf("connexion TCP à %q: %w", host, err)
+		return nil, fmt.Errorf("TCP connection to %q: %w", host, err)
 	}
 
 	keyBytes := make([]byte, 16)
@@ -75,7 +75,7 @@ func dialWebSocket(ctx context.Context, rawURL string) (*wsConn, error) {
 		"Sec-WebSocket-Version: 13\r\n\r\n"
 	if _, err := conn.Write([]byte(req)); err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("envoi de la requête d'upgrade: %w", err)
+		return nil, fmt.Errorf("sending upgrade request: %w", err)
 	}
 
 	br := bufio.NewReader(conn)
@@ -83,20 +83,20 @@ func dialWebSocket(ctx context.Context, rawURL string) (*wsConn, error) {
 	statusLine, err := tp.ReadLine()
 	if err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("lecture de la réponse d'upgrade: %w", err)
+		return nil, fmt.Errorf("reading upgrade response: %w", err)
 	}
 	if !strings.Contains(statusLine, "101") {
 		conn.Close()
-		return nil, fmt.Errorf("upgrade WebSocket refusé: %s", statusLine)
+		return nil, fmt.Errorf("WebSocket upgrade refused: %s", statusLine)
 	}
 	hdr, err := tp.ReadMIMEHeader()
 	if err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("lecture des en-têtes de la réponse d'upgrade: %w", err)
+		return nil, fmt.Errorf("reading upgrade response headers: %w", err)
 	}
 	if got, want := hdr.Get("Sec-Websocket-Accept"), computeWSAccept(key); got != want {
 		conn.Close()
-		return nil, fmt.Errorf("Sec-WebSocket-Accept invalide (%q, attendu %q) : la réponse ne vient pas d'un serveur WebSocket conforme", got, want)
+		return nil, fmt.Errorf("invalid Sec-WebSocket-Accept (%q, expected %q): the response does not come from a compliant WebSocket server", got, want)
 	}
 
 	return &wsConn{conn: conn, br: br}, nil
@@ -176,7 +176,7 @@ func (c *wsConn) ReadMessage() ([]byte, error) {
 		}
 		message = append(message, payload...)
 		if len(message) > maxCDPMessageBytes {
-			return nil, fmt.Errorf("message WebSocket trop volumineux (> %d octets)", maxCDPMessageBytes)
+			return nil, fmt.Errorf("WebSocket message too large (> %d bytes)", maxCDPMessageBytes)
 		}
 		if fin {
 			return message, nil
@@ -217,7 +217,7 @@ func (c *wsConn) readFrame() (opcode int, fin bool, payload []byte, err error) {
 	}
 
 	if length > maxCDPMessageBytes {
-		return 0, false, nil, fmt.Errorf("trame WebSocket trop volumineuse (%d octets)", length)
+		return 0, false, nil, fmt.Errorf("WebSocket frame too large (%d bytes)", length)
 	}
 	payload = make([]byte, length)
 	if _, err := io.ReadFull(c.br, payload); err != nil {

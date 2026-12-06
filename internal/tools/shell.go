@@ -116,52 +116,52 @@ func (t *ShellTool) effectiveRealUserWindow() time.Duration {
 }
 
 func (t *ShellTool) Description() string {
-	base := "Exécute une commande shell locale (via `sh -c`) et retourne sa sortie standard et d'erreur combinées. N'invente jamais d'options ni de chemins : vérifie d'abord (command -v, <cmd> --help, man, ls/find, lecture du script) avant d'appeler une commande dont tu n'es pas certain de la syntaxe."
+	base := "Runs a local shell command (via `sh -c`) and returns its combined standard output and standard error. Never invent options or paths: check first (command -v, <cmd> --help, man, ls/find, reading the script) before calling a command whose syntax you are not sure of."
 	if t.Sandboxed {
-		base += fmt.Sprintf(" Exécutée sous le compte système restreint %q, pas sous celui de l'utilisateur.", sandbox.User)
+		base += fmt.Sprintf(" Runs under the restricted system account %q, not under the user's.", sandbox.User)
 		if t.ConfirmRealUser != nil {
-			base += fmt.Sprintf(" Le paramètre \"as_real_user\" existe pour un cas précis (identité réelle plutôt que le compte sandbox, ex: un outil qui exige des permissions de fichier strictes incompatibles avec un accès partagé, comme `glab auth login`) — mais NE L'UTILISE QUE si l'utilisateur te le demande explicitement, ou si les instructions d'une skill (SKILL.md) le demandent explicitement pour cet outil précis. Ne l'utilise JAMAIS de ta propre initiative simplement parce qu'une commande sandboxée échoue ou que ça semble plus simple : une commande sandboxée qui échoue a presque toujours une autre cause (répertoire non accordé, syntaxe, outil manquant...) à diagnostiquer normalement d'abord. Par défaut (\"as_real_user_window\" omis ou faux), la confirmation ne vaut que pour CETTE commande précise (mode \"oneshot\") : le prochain appel \"as_real_user\", même juste après, redemande. Si une skill (ou l'utilisateur) prévoit PLUSIEURS commandes sous l'identité réelle à la suite, passe \"as_real_user_window\": true sur le PREMIER appel pour ouvrir une fenêtre de %s pendant laquelle les appels \"as_real_user\" suivants (oneshot ou window) ne redemandent pas — n'active ce mode que si tu sais déjà que tu en auras besoin plusieurs fois, pas par précaution.", t.effectiveRealUserWindow())
+			base += fmt.Sprintf(" The \"as_real_user\" parameter exists for a specific case (real identity instead of the sandbox account, e.g. a tool that requires strict file permissions incompatible with shared access, like `glab auth login`) — but ONLY USE IT if the user explicitly asks you to, or if the instructions of a skill (SKILL.md) explicitly require it for that specific tool. NEVER use it on your own initiative simply because a sandboxed command fails or because it seems simpler: a sandboxed command that fails almost always has another cause (directory not granted, syntax, missing tool...) to diagnose normally first. By default (\"as_real_user_window\" omitted or false), the confirmation only applies to THIS specific command (\"oneshot\" mode): the next \"as_real_user\" call, even right after, asks again. If a skill (or the user) plans SEVERAL commands under the real identity in a row, pass \"as_real_user_window\": true on the FIRST call to open a window of %s during which subsequent \"as_real_user\" calls (oneshot or window) do not ask again — only enable this mode if you already know you will need it several times, not as a precaution.", t.effectiveRealUserWindow())
 			if t.Whitelist != nil {
-				base += " Le paramètre \"white_list\" (avec \"as_real_user\") demande à l'utilisateur d'autoriser CETTE commande exacte (arguments compris) une fois pour toutes : si c'est accepté, les appels suivants avec exactement la même commande ne redemandent plus, même dans une session ultérieure — il n'est alors plus nécessaire de repasser \"white_list\" (ni \"as_real_user_window\") : une commande déjà en liste blanche s'exécute sans confirmation avec simplement \"as_real_user\": true. Réserve-le à une commande précise et récurrente, jamais par précaution."
+				base += " The \"white_list\" parameter (with \"as_real_user\") asks the user to authorize THIS exact command (arguments included) once and for all: if accepted, later calls with exactly the same command no longer ask, even in a later session — it is then no longer necessary to pass \"white_list\" (or \"as_real_user_window\") again: a command already on the whitelist runs without confirmation with just \"as_real_user\": true. Reserve it for a specific, recurring command, never as a precaution."
 			}
 		} else if cmds := t.Whitelist.List(); len(cmds) > 0 {
 			quoted := make([]string, len(cmds))
 			for i, c := range cmds {
 				quoted[i] = fmt.Sprintf("%q", c)
 			}
-			base += " Le paramètre \"as_real_user\" (identité réelle plutôt que le compte sandbox) est LIMITÉ dans cette session, faute d'humain pour confirmer (ex: mode mail) : il n'est accepté QUE pour les commandes suivantes, préalablement autorisées par l'utilisateur, à reproduire EXACTEMENT (même chaîne, mêmes arguments) — toute autre commande avec \"as_real_user\" échouera : " + strings.Join(quoted, ", ") + ". N'utilise \"as_real_user\" que si l'une d'elles correspond exactement à ce qu'il faut faire, et jamais \"white_list\" (indisponible ici)."
+			base += " The \"as_real_user\" parameter (real identity instead of the sandbox account) is LIMITED in this session, for lack of a human to confirm (e.g. mail mode): it is accepted ONLY for the following commands, previously authorized by the user, to be reproduced EXACTLY (same string, same arguments) — any other command with \"as_real_user\" will fail: " + strings.Join(quoted, ", ") + ". Only use \"as_real_user\" if one of them matches exactly what needs to be done, and never \"white_list\" (unavailable here)."
 		} else {
-			base += " Le paramètre \"as_real_user\" (identité réelle plutôt que le compte sandbox) existe mais est INDISPONIBLE dans cette session : il exige qu'un shell interactif soit accessible pour qu'un humain confirme, ce qui n'est pas le cas ici (ex: mode mail, sans personne pour répondre) — toute tentative échouera explicitement avec une erreur claire. N'essaie pas de contourner ça autrement."
+			base += " The \"as_real_user\" parameter (real identity instead of the sandbox account) exists but is UNAVAILABLE in this session: it requires an interactive shell to be accessible so a human can confirm, which is not the case here (e.g. mail mode, with nobody to answer) — any attempt will fail explicitly with a clear error. Do not try to work around this any other way."
 		}
 	} else {
-		base += " Accès complet au système : à utiliser avec prudence."
+		base += " Full system access: use with caution."
 	}
 	base += fmt.Sprintf(
-		" Timeout par défaut %s, ajustable par commande via \"timeout_seconds\" (utile pour une commande normalement longue, ex: build, installation de paquets) jusqu'à %s maximum — au-delà, la commande est interrompue et sa sortie déjà produite est renvoyée.",
+		" Default timeout %s, adjustable per command via \"timeout_seconds\" (useful for a normally long command, e.g. build, package installation) up to %s maximum — beyond that, the command is interrupted and the output already produced is returned.",
 		t.effectiveTimeout(), t.effectiveMaxTimeout(),
 	)
-	return base + " Les commandes manifestement destructrices (rm -rf/-f, formatage, écriture disque brute, arrêt machine, bombe fork...) sont bloquées avant exécution : ne les tente pas, elles échoueront systématiquement — pour supprimer un fichier ou un dossier vide, utilise `rm`/`rmdir` sans -f ni -r plutôt que `rm -f`/`rm -rf`."
+	return base + " Clearly destructive commands (rm -rf/-f, formatting, raw disk writes, machine shutdown, fork bomb...) are blocked before execution: do not attempt them, they will systematically fail — to delete a file or an empty directory, use `rm`/`rmdir` without -f or -r rather than `rm -f`/`rm -rf`."
 }
 
 func (t *ShellTool) ParametersSchema() json.RawMessage {
-	asRealUserDesc := "Si vrai, exécute cette commande précise sous l'identité réelle plutôt que sous le compte sandbox (aucun effet si le tool n'est pas sandboxé) — ne change AUCUN droit de fichier/répertoire, juste l'identité de ce seul appel. Demande une confirmation interactive à l'utilisateur. N'UTILISE CE PARAMÈTRE QUE si l'utilisateur te le demande explicitement, ou si les instructions d'une skill l'exigent explicitement pour cet outil précis (ex: un outil dont l'authentification/les identifiants sont liés à l'identité réelle, comme glab). Ne l'active JAMAIS simplement parce qu'une commande sandboxée a échoué ou par réflexe — diagnostique d'abord la vraie cause de l'échec. Voir \"as_real_user_window\" pour plusieurs commandes à la suite."
-	asRealUserWindowDesc := fmt.Sprintf("Sans effet si \"as_real_user\" n'est pas vrai. Par défaut (faux) : confirmation \"oneshot\", valable seulement pour cette commande précise, le prochain appel \"as_real_user\" redemande. Si vrai : ouvre, une fois confirmé, une fenêtre de %s pendant laquelle les appels \"as_real_user\" suivants ne redemandent pas — à réserver au cas où TU SAIS déjà que plusieurs commandes sous l'identité réelle vont suivre (typiquement précisé par une skill), jamais par défaut/précaution.", t.effectiveRealUserWindow())
+	asRealUserDesc := "If true, runs this specific command under the real identity instead of the sandbox account (no effect if the tool is not sandboxed) — changes NO file/directory permission, only the identity of this single call. Asks the user for interactive confirmation. ONLY USE THIS PARAMETER if the user explicitly asks you to, or if the instructions of a skill explicitly require it for that specific tool (e.g. a tool whose authentication/credentials are tied to the real identity, like glab). NEVER enable it simply because a sandboxed command failed or out of reflex — diagnose the real cause of the failure first. See \"as_real_user_window\" for several commands in a row."
+	asRealUserWindowDesc := fmt.Sprintf("No effect unless \"as_real_user\" is true. By default (false): \"oneshot\" confirmation, valid only for this specific command, the next \"as_real_user\" call asks again. If true: once confirmed, opens a window of %s during which subsequent \"as_real_user\" calls do not ask again — reserve it for when YOU ALREADY KNOW that several commands under the real identity will follow (typically specified by a skill), never by default/precaution.", t.effectiveRealUserWindow())
 	if t.Sandboxed && t.ConfirmRealUser == nil && len(t.Whitelist.List()) > 0 {
-		asRealUserDesc = "LIMITÉ dans cette session (aucun humain pour confirmer) : accepté uniquement pour une commande de la liste blanche donnée dans la description du tool, reproduite exactement. Toute autre commande échouera."
-		asRealUserWindowDesc = "INDISPONIBLE dans cette session, voir \"as_real_user\"."
+		asRealUserDesc = "LIMITED in this session (no human to confirm): accepted only for a command from the whitelist given in the tool description, reproduced exactly. Any other command will fail."
+		asRealUserWindowDesc = "UNAVAILABLE in this session, see \"as_real_user\"."
 	} else if t.Sandboxed && t.ConfirmRealUser == nil {
-		asRealUserDesc = "INDISPONIBLE dans cette session : exige qu'un shell interactif soit accessible pour qu'un humain confirme (ex: mode mail, personne pour répondre) — ce n'est pas le cas ici. Toute valeur true échouera explicitement, ne l'utilise pas."
-		asRealUserWindowDesc = "INDISPONIBLE dans cette session, voir \"as_real_user\"."
+		asRealUserDesc = "UNAVAILABLE in this session: requires an interactive shell to be accessible so a human can confirm (e.g. mail mode, nobody to answer) — not the case here. Any true value will fail explicitly, do not use it."
+		asRealUserWindowDesc = "UNAVAILABLE in this session, see \"as_real_user\"."
 	}
-	whiteListDesc := "Sans effet si \"as_real_user\" n'est pas vrai. Si vrai : demande à l'utilisateur d'autoriser définitivement cette commande EXACTE (même chaîne, mêmes arguments) sous l'identité réelle — une fois acceptée, elle ne redemande plus jamais de confirmation, même dans une session ultérieure ; toute variation (argument, espace...) redemande. À réserver à une commande précise et récurrente, jamais par défaut/précaution."
+	whiteListDesc := "No effect unless \"as_real_user\" is true. If true: asks the user to permanently authorize this EXACT command (same string, same arguments) under the real identity — once accepted, it never asks for confirmation again, even in a later session; any variation (argument, space...) asks again. Reserve it for a specific, recurring command, never by default/precaution."
 	if !t.Sandboxed || t.ConfirmRealUser == nil || t.Whitelist == nil {
-		whiteListDesc = "INDISPONIBLE dans cette session. Toute valeur true échouera explicitement, ne l'utilise pas."
+		whiteListDesc = "UNAVAILABLE in this session. Any true value will fail explicitly, do not use it."
 	}
 	schema, err := json.Marshal(map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"command":             map[string]any{"type": "string", "description": "Commande shell à exécuter, interprétée par sh -c."},
-			"timeout_seconds":     map[string]any{"type": "integer", "description": "Timeout pour cette commande, en secondes. Optionnel : par défaut, timeout standard du tool. Plafonné à une valeur maximale fixée par la configuration.", "minimum": 1},
+			"command":             map[string]any{"type": "string", "description": "Shell command to run, interpreted by sh -c."},
+			"timeout_seconds":     map[string]any{"type": "integer", "description": "Timeout for this command, in seconds. Optional: defaults to the tool's standard timeout. Capped at a maximum value set by the configuration.", "minimum": 1},
 			"as_real_user":        map[string]any{"type": "boolean", "description": asRealUserDesc},
 			"as_real_user_window": map[string]any{"type": "boolean", "description": asRealUserWindowDesc},
 			"white_list":          map[string]any{"type": "boolean", "description": whiteListDesc},
@@ -209,10 +209,10 @@ func (t *ShellTool) Call(ctx context.Context, argsJSON string) (string, error) {
 		return "", err
 	}
 	if strings.TrimSpace(args.Command) == "" {
-		return "", fmt.Errorf(`paramètre "command" requis`)
+		return "", fmt.Errorf(`parameter "command" required`)
 	}
 	if args.AsRealUserWindow && !args.AsRealUser {
-		return "", fmt.Errorf(`"as_real_user_window" n'a de sens qu'avec "as_real_user": true`)
+		return "", fmt.Errorf(`"as_real_user_window" only makes sense with "as_real_user": true`)
 	}
 	if args.WhiteList && !args.AsRealUser {
 		return "", fmt.Errorf(`"white_list" n'a de sens qu'avec "as_real_user": true`)
@@ -222,14 +222,14 @@ func (t *ShellTool) Call(ctx context.Context, argsJSON string) (string, error) {
 	// voir le commentaire de dangerousShellPatterns (shell_guard.go) sur les
 	// limites de ce filtre heuristique.
 	if dangerous, label, segment := checkDangerousShellCommand(args.Command); dangerous {
-		return "", fmt.Errorf("commande bloquée : motif dangereux détecté (%s) dans %q — non exécutée", label, segment)
+		return "", fmt.Errorf("command blocked: dangerous pattern detected (%s) in %q — not executed", label, segment)
 	}
 
 	workDir := t.Dir
 	if workDir == "" {
 		wd, err := os.Getwd()
 		if err != nil {
-			return "", fmt.Errorf("détermination du répertoire de travail: %w", err)
+			return "", fmt.Errorf("determining working directory: %w", err)
 		}
 		workDir = wd
 	}
@@ -237,10 +237,10 @@ func (t *ShellTool) Call(ctx context.Context, argsJSON string) (string, error) {
 	if t.Perms != nil {
 		granted, err := t.Perms.RequestAccess(ctx, workDir, "exécution d'une commande shell (run_shell) dans ce répertoire")
 		if err != nil {
-			return "", fmt.Errorf("vérification de l'accès à %q: %w", workDir, err)
+			return "", fmt.Errorf("checking access to %q: %w", workDir, err)
 		}
 		if !granted {
-			return "", fmt.Errorf("accès refusé au répertoire de travail %q — commande non exécutée", workDir)
+			return "", fmt.Errorf("access denied to working directory %q — command not executed", workDir)
 		}
 	}
 
@@ -253,7 +253,7 @@ func (t *ShellTool) Call(ctx context.Context, argsJSON string) (string, error) {
 	runAsRealUser := false
 	if args.AsRealUser && t.Sandboxed {
 		if args.WhiteList && (t.Whitelist == nil || t.ConfirmRealUser == nil) {
-			return "", fmt.Errorf(`"white_list" demandé mais indisponible dans cette session (aucun humain pour confirmer l'ajout, ou liste blanche non configurée) — commande non exécutée`)
+			return "", fmt.Errorf(`"white_list" requested but unavailable in this session (no human to confirm the addition, or whitelist not configured) — command not executed`)
 		}
 		// Liste blanche : comparaison exacte de la chaîne complète, voir
 		// CommandWhitelist. Suffit à elle seule, même sans ConfirmRealUser.
@@ -261,16 +261,16 @@ func (t *ShellTool) Call(ctx context.Context, argsJSON string) (string, error) {
 		if !listed {
 			if t.ConfirmRealUser == nil {
 				if staleReason != "" {
-					return "", fmt.Errorf(`"as_real_user" refusé : la commande est en liste blanche mais %s (aucun humain pour confirmer dans cette session) — commande non exécutée`, staleReason)
+					return "", fmt.Errorf(`"as_real_user" refused: the command is whitelisted but %s (no human to confirm in this session) — command not executed`, staleReason)
 				}
-				return "", fmt.Errorf(`"as_real_user" demandé mais indisponible pour cette commande : elle n'est pas en liste blanche, et sa confirmation nécessite qu'un shell interactif soit accessible pour qu'un humain confirme, ce qui n'est pas le cas dans cette session (ex: mode mail) — commande non exécutée`)
+				return "", fmt.Errorf(`"as_real_user" requested but unavailable for this command: it is not whitelisted, and its confirmation requires an interactive shell to be accessible so a human can confirm, which is not the case in this session (e.g. mail mode) — command not executed`)
 			}
 			granted, err := t.ConfirmRealUser(ctx, args.Command, args.AsRealUserWindow, args.WhiteList)
 			if err != nil {
-				return "", fmt.Errorf("confirmation pour l'exécution sous l'identité réelle: %w", err)
+				return "", fmt.Errorf("confirmation for running under the real identity: %w", err)
 			}
 			if !granted {
-				return "", fmt.Errorf("exécution sous l'identité réelle refusée par l'utilisateur — commande non exécutée")
+				return "", fmt.Errorf("execution under the real identity refused by the user — command not executed")
 			}
 			if args.WhiteList {
 				if err := t.Whitelist.Add(args.Command, workDir); err != nil {
@@ -397,12 +397,12 @@ func (t *ShellTool) Call(ctx context.Context, argsJSON string) (string, error) {
 	var b strings.Builder
 	b.Write(output)
 	if truncated {
-		b.WriteString("\n[... sortie tronquée ...]")
+		b.WriteString("\n[... output truncated ...]")
 	}
 	if cctx.Err() == context.DeadlineExceeded {
-		b.WriteString(fmt.Sprintf("\n[commande interrompue après %s (timeout)]", timeout))
+		b.WriteString(fmt.Sprintf("\n[command interrupted after %s (timeout)]", timeout))
 	} else if runErr != nil {
-		b.WriteString(fmt.Sprintf("\n[commande terminée avec erreur: %v]", runErr))
+		b.WriteString(fmt.Sprintf("\n[command finished with error: %v]", runErr))
 	}
 	return b.String(), nil
 }

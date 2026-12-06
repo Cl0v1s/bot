@@ -53,7 +53,7 @@ func TestEditFileReplacesUniquePassage(t *testing.T) {
 func TestEditFileRejectsAmbiguousOldString(t *testing.T) {
 	tool, path := newEditableFile(t, "x\nx\n")
 	_, err := callEditFile(t, tool, map[string]any{"path": path, "old_string": "x", "new_string": "y"})
-	if err == nil || !strings.Contains(err.Error(), "2 fois") {
+	if err == nil || !strings.Contains(err.Error(), "2 times") {
 		t.Fatalf("erreur = %v, attendu un refus mentionnant 2 occurrences", err)
 	}
 	if got := readBack(t, path); got != "x\nx\n" {
@@ -67,7 +67,7 @@ func TestEditFileReplaceAll(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
-	if !strings.Contains(out, "2 remplacement") {
+	if !strings.Contains(out, "2 replacement") {
 		t.Fatalf("résultat = %q", out)
 	}
 	if got := readBack(t, path); got != "y\ny\n" {
@@ -78,17 +78,17 @@ func TestEditFileReplaceAll(t *testing.T) {
 func TestEditFileOldStringNotFound(t *testing.T) {
 	tool, path := newEditableFile(t, "abc")
 	_, err := callEditFile(t, tool, map[string]any{"path": path, "old_string": "zzz", "new_string": "y"})
-	if err == nil || !strings.Contains(err.Error(), "introuvable") {
+	if err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("erreur = %v", err)
 	}
 }
 
 func TestEditFileMissingFileAndRelativePath(t *testing.T) {
 	tool, path := newEditableFile(t, "abc")
-	if _, err := callEditFile(t, tool, map[string]any{"path": path + ".absent", "old_string": "a", "new_string": "b"}); err == nil || !strings.Contains(err.Error(), "n'existe pas") {
+	if _, err := callEditFile(t, tool, map[string]any{"path": path + ".absent", "old_string": "a", "new_string": "b"}); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("erreur = %v", err)
 	}
-	if _, err := callEditFile(t, tool, map[string]any{"path": "rel.txt", "old_string": "a", "new_string": "b"}); err == nil || !strings.Contains(err.Error(), "absolu") {
+	if _, err := callEditFile(t, tool, map[string]any{"path": "rel.txt", "old_string": "a", "new_string": "b"}); err == nil || !strings.Contains(err.Error(), "absolute") {
 		t.Fatalf("erreur = %v", err)
 	}
 }
@@ -106,7 +106,7 @@ func TestEditFileRefusesUnauthorizedDirAndBinary(t *testing.T) {
 	}
 
 	tool, bin := newEditableFile(t, "a\x00b")
-	if _, err := callEditFile(t, tool, map[string]any{"path": bin, "old_string": "a", "new_string": "c"}); err == nil || !strings.Contains(err.Error(), "binaire") {
+	if _, err := callEditFile(t, tool, map[string]any{"path": bin, "old_string": "a", "new_string": "c"}); err == nil || !strings.Contains(err.Error(), "binary") {
 		t.Fatalf("erreur = %v", err)
 	}
 }
@@ -144,7 +144,7 @@ func TestEditFileToleratesShellEscapedAndQuotedPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []string{strings.ReplaceAll(path, " ", `\ `), `"` + path + `"`} {
-		if _, err := callEditFile(t, tool, map[string]any{"path": p, "old_string": "a b", "new_string": "a b"}); err != nil && !strings.Contains(err.Error(), "identiques") {
+		if _, err := callEditFile(t, tool, map[string]any{"path": p, "old_string": "a b", "new_string": "a b"}); err != nil && !strings.Contains(err.Error(), "identical") {
 			t.Fatalf("%q: %v", p, err)
 		}
 	}

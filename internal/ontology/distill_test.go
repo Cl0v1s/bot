@@ -47,7 +47,7 @@ func TestDistillerRun(t *testing.T) {
 	if _, err := d.Run(ctx, []llm.Message{{Role: "user", Content: "encore"}}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(sawPrompt, "Concepts déjà connus") {
+	if !strings.Contains(sawPrompt, "Already known concepts") {
 		t.Errorf("noms connus absents du prompt: %s", sawPrompt)
 	}
 }
@@ -88,7 +88,7 @@ func TestDistillerProposesNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(sawPrompt, "Notes actives déjà enregistrées") || !strings.Contains(sawPrompt, "n1 : déploiement le lundi") {
+	if !strings.Contains(sawPrompt, "Active notes already recorded") || !strings.Contains(sawPrompt, "n1: déploiement le lundi") {
 		t.Errorf("notes actives absentes du prompt : %s", sawPrompt)
 	}
 	if st.NewNotes != 1 || st.SupersededNotes != 1 {

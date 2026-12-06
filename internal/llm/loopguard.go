@@ -14,7 +14,7 @@ var errLoopDetected = errors.New("boucle de répétition détectée, génératio
 
 // loopNudge : rappel ajouté (à la requête seulement, pas à l'historique)
 // pour relancer le modèle après une boucle.
-const loopNudge = "[harnais] Ta génération précédente est partie en boucle (même passage répété) et a été interrompue. Ne reviens pas sur cette réflexion : tranche immédiatement, avec un raisonnement très bref, puis poursuis la tâche (appelle l'outil suivant ou donne ta réponse)."
+const loopNudge = "[harness] Your previous generation went into a loop (same passage repeated) and was interrupted. Do not go back to that reasoning: decide immediately, with very brief reasoning, then continue the task (call the next tool or give your answer)."
 
 // FinishReasonLoop : finish_reason synthétique (jamais envoyé par un
 // serveur) d'une génération coupée par le client parce que le modèle

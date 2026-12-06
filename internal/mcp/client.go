@@ -54,7 +54,7 @@ func truncateResult(s string) string {
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return s[:cut] + "\n[... résultat tronqué ...]"
+	return s[:cut] + "\n[... result truncated ...]"
 }
 
 func isNotExist(err error) bool { return errors.Is(err, os.ErrNotExist) }
@@ -184,7 +184,7 @@ func (c *Client) ListTools(ctx context.Context) ([]ToolInfo, error) {
 			NextCursor string     `json:"nextCursor"`
 		}
 		if err := json.Unmarshal(raw, &res); err != nil {
-			return nil, fmt.Errorf("tools/list: réponse invalide: %w", err)
+			return nil, fmt.Errorf("tools/list: invalid response: %w", err)
 		}
 		all = append(all, res.Tools...)
 		if res.NextCursor == "" {
@@ -222,7 +222,7 @@ func (c *Client) CallTool(ctx context.Context, tool string, args json.RawMessage
 		IsError           bool            `json:"isError"`
 	}
 	if err := json.Unmarshal(raw, &res); err != nil {
-		return "", fmt.Errorf("tools/call: réponse invalide: %w", err)
+		return "", fmt.Errorf("tools/call: invalid response: %w", err)
 	}
 	var parts []string
 	for _, p := range res.Content {
@@ -242,7 +242,7 @@ func (c *Client) CallTool(ctx context.Context, tool string, args json.RawMessage
 	text = truncateResult(text)
 	if res.IsError {
 		if text == "" {
-			text = "erreur sans détail"
+			text = "error without detail"
 		}
 		return "", errors.New(text)
 	}
@@ -315,7 +315,7 @@ func (t *stdioTransport) readLoop(r io.Reader) {
 		}
 		if err != nil {
 			t.mu.Lock()
-			t.err = fmt.Errorf("serveur MCP arrêté: %v", err)
+			t.err = fmt.Errorf("MCP server stopped: %v", err)
 			close(t.done)
 			t.mu.Unlock()
 			return
@@ -386,7 +386,7 @@ func (t *stdioTransport) close() {
 
 func (r rpcResponse) unwrap() (json.RawMessage, error) {
 	if r.Error != nil {
-		return nil, fmt.Errorf("erreur MCP %d: %s", r.Error.Code, r.Error.Message)
+		return nil, fmt.Errorf("MCP error %d: %s", r.Error.Code, r.Error.Message)
 	}
 	return r.Result, nil
 }
@@ -419,7 +419,7 @@ func newHTTPClient(headers map[string]string, headerTimeout time.Duration) *http
 			}
 			first := via[0]
 			if first.URL.Scheme == "https" && req.URL.Scheme != "https" {
-				return fmt.Errorf("redirection de https vers %s refusée", req.URL.Scheme)
+				return fmt.Errorf("redirect from https to %s refused", req.URL.Scheme)
 			}
 			if req.URL.Host != first.URL.Host {
 				for k := range headers {
@@ -508,7 +508,7 @@ func (t *httpTransport) roundTrip(ctx context.Context, req rpcRequest) (json.Raw
 	}
 	var r rpcResponse
 	if err := json.Unmarshal(b, &r); err != nil {
-		return nil, fmt.Errorf("réponse invalide: %w", err)
+		return nil, fmt.Errorf("invalid response: %w", err)
 	}
 	return r.unwrap()
 }
@@ -553,7 +553,7 @@ func readSSE(body io.Reader, id int64) (json.RawMessage, error) {
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
-	return nil, errors.New("flux SSE terminé sans réponse")
+	return nil, errors.New("SSE stream ended without a response")
 }
 
 func (t *httpTransport) close() {

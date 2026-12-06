@@ -48,7 +48,7 @@ func (e *statusError) Error() string {
 // (champ "error"), quel que soit le status HTTP.
 type serverError struct{ message string }
 
-func (e *serverError) Error() string { return "erreur LLM: " + e.message }
+func (e *serverError) Error() string { return "LLM error: " + e.message }
 
 // transientServerMessages : messages d'erreur serveur (en minuscules) qui
 // signalent une défaillance passagère du serveur de modèle — plantage ou

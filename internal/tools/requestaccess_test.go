@@ -11,7 +11,7 @@ import (
 // En mode mail (grant=nil : aucun humain disponible), un répertoire déjà
 // autorisé (ex: accordé plus tôt via le mode chat) doit répondre comme si
 // l'autorisation venait d'être donnée, sans jamais atteindre le message
-// "aucun utilisateur disponible" — ce message ne doit s'appliquer qu'à un
+// "no user available" — ce message ne doit s'appliquer qu'à un
 // répertoire réellement pas encore autorisé.
 func TestRequestDirectoryAccessAlreadyAllowedInNonInteractiveMode(t *testing.T) {
 	withSandboxReady(t, false) // exerce le repli JSON (AlwaysAllow), pas la vérification OS réelle
@@ -24,7 +24,7 @@ func TestRequestDirectoryAccessAlreadyAllowedInNonInteractiveMode(t *testing.T) 
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
-	if !strings.Contains(out, "accès accordé") {
+	if !strings.Contains(out, "access granted") {
 		t.Fatalf("résultat = %q, attendu un accès accordé pour un répertoire déjà autorisé", out)
 	}
 }
@@ -58,13 +58,13 @@ func TestRequestDirectoryAccessAlreadyAllowedViaSharedPersistence(t *testing.T) 
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
-	if !strings.Contains(out, "accès accordé") {
+	if !strings.Contains(out, "access granted") {
 		t.Fatalf("résultat = %q, attendu un accès accordé pour un répertoire déjà autorisé via le fichier partagé", out)
 	}
 }
 
 // À l'inverse, un répertoire réellement jamais autorisé en mode mail doit
-// bien produire le message explicite "aucun utilisateur disponible".
+// bien produire le message explicite "no user available".
 func TestRequestDirectoryAccessDeniedWhenNonInteractiveAndNotAllowed(t *testing.T) {
 	dir := t.TempDir()
 	perms := NewDirPermissions(nil)
@@ -74,7 +74,7 @@ func TestRequestDirectoryAccessDeniedWhenNonInteractiveAndNotAllowed(t *testing.
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
-	if !strings.Contains(out, "aucun utilisateur disponible") {
+	if !strings.Contains(out, "no user available") {
 		t.Fatalf("résultat = %q, attendu le message d'indisponibilité en mode non interactif", out)
 	}
 }
@@ -87,7 +87,7 @@ func TestRequestDirectoryAccessRejectsRelativePath(t *testing.T) {
 	if err == nil {
 		t.Fatalf("attendu une erreur pour un chemin relatif")
 	}
-	if !strings.Contains(err.Error(), "absolu") {
+	if !strings.Contains(err.Error(), "absolute") {
 		t.Fatalf("erreur = %q, attendu qu'elle mentionne le caractère absolu requis", err.Error())
 	}
 }

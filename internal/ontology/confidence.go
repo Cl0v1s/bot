@@ -71,9 +71,9 @@ func parseProps(raw string) map[string]any {
 func confidenceSuffix(c float64) string {
 	switch {
 	case c <= 0:
-		return " [infirmée]"
+		return " [refuted]"
 	}
-	return fmt.Sprintf(" [confiance %d%%]", int(c*100+0.5))
+	return fmt.Sprintf(" [confidence %d%%]", int(c*100+0.5))
 }
 
 // refreshEdge rafraîchit la confirmation d'une relation ré-observée, sauf

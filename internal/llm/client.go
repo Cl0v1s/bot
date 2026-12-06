@@ -106,6 +106,13 @@ type Client struct {
 	// interface, qui n'est pas conservé d'un chargement à l'autre.
 	Parallel int
 
+	// CacheRAMMiB : mémoire RAM (Mio) que llama-server peut consacrer au cache
+	// d'invites évincées de son slot (champ "cache_ram" de /load, --cache-ram).
+	// nil = non transmis (défaut de llama.cpp : 8192 Mio, qui fait grossir le
+	// serveur de plusieurs Go au fil d'une longue conversation) ; 0 désactive
+	// ce cache ; -1 lève la limite.
+	CacheRAMMiB *int
+
 	// DisableVision : charge le modèle sans son projecteur multimodal (champ
 	// "disable_vision" de /load) — le bot n'envoie jamais d'image, et le
 	// projecteur (mmproj) occupe de la mémoire pour rien.
@@ -282,12 +289,14 @@ func (c *Client) tryLoadModel(ctx context.Context) error {
 		GGUFVariant   string `json:"gguf_variant,omitempty"`
 		MaxSeqLength  int    `json:"max_seq_length,omitempty"`
 		NParallel     int    `json:"n_parallel,omitempty"`
+		CacheRAM      *int   `json:"cache_ram,omitempty"`
 		DisableVision bool   `json:"disable_vision,omitempty"`
 	}{
 		ModelPath:     modelPath,
 		GGUFVariant:   variant,
 		MaxSeqLength:  c.ContextTokens,
 		NParallel:     c.Parallel,
+		CacheRAM:      c.CacheRAMMiB,
 		DisableVision: c.DisableVision,
 	})
 	if err != nil {

@@ -46,11 +46,11 @@ func TestAddNoteTool(t *testing.T) {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
 	out, err := tool.Call(ctx, `{"concept":"Synapse","note":"déploiement le jeudi","supersedes":["n1"]}`)
-	if err != nil || !strings.Contains(out, "Remplacée : n1") {
+	if err != nil || !strings.Contains(out, "Superseded: n1") {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
 	desc, _ := (&QueryOntologyTool{Store: s}).Call(ctx, `{"query":"synapse"}`)
-	if !strings.Contains(desc, "note n2 : déploiement le jeudi") || strings.Contains(desc, "lundi") {
+	if !strings.Contains(desc, "note n2: déploiement le jeudi") || strings.Contains(desc, "lundi") {
 		t.Errorf("describe = %q", desc)
 	}
 	if _, err := tool.Call(ctx, `{"concept":"Synapse","note":"x","supersedes":["n42"]}`); err == nil {

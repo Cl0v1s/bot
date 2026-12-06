@@ -18,7 +18,7 @@ const (
 	// placeholder ne ferait guère gagner de place).
 	maskMinChars = 400
 
-	maskedPrefix = "[résultat masqué"
+	maskedPrefix = "[result masked"
 )
 
 // maskedPlaceholder remplace le contenu d'un ancien résultat d'outil. Garde
@@ -26,9 +26,9 @@ const (
 // a encore besoin de l'information.
 func maskedPlaceholder(toolName string, size int) string {
 	if toolName == "" {
-		toolName = "outil"
+		toolName = "tool"
 	}
-	return fmt.Sprintf("%s de %s, %d caractères, pour libérer du contexte : relance l'outil si tu as encore besoin de cette information]", maskedPrefix, toolName, size)
+	return fmt.Sprintf("%s from %s, %d characters, to free up context: re-run the tool if you still need this information]", maskedPrefix, toolName, size)
 }
 
 // NeedsMasking indique si le contexte estimé a atteint le seuil MaskAt.

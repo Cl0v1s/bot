@@ -117,7 +117,7 @@ func (p *DirPermissions) Refresh() error {
 
 	dirs, err := loadAllowedDirsFile(path)
 	if err != nil {
-		return fmt.Errorf("lecture du fichier de permissions %q: %w", path, err)
+		return fmt.Errorf("reading permissions file %q: %w", path, err)
 	}
 
 	p.mu.Lock()
@@ -281,7 +281,7 @@ func (p *DirPermissions) CheckFileWrite(path string) (string, error) {
 func (p *DirPermissions) checkFile(path string, write bool) (string, error) {
 	abs, err := canonicalPath(path)
 	if err != nil {
-		return "", fmt.Errorf("chemin invalide %q: %w", path, err)
+		return "", fmt.Errorf("invalid path %q: %w", path, err)
 	}
 
 	if err := checkNotProtected(abs); err != nil {
@@ -290,7 +290,7 @@ func (p *DirPermissions) checkFile(path string, write bool) (string, error) {
 
 	if !p.checkAccess(filepath.Dir(abs), write) {
 		return "", fmt.Errorf(
-			`accès refusé : le répertoire %q n'est pas autorisé. Utilise l'outil "request_directory_access" pour demander l'accès à l'utilisateur avant de réessayer.`,
+			`access denied: directory %q is not authorized. Use the "request_directory_access" tool to ask the user for access before retrying.`,
 			filepath.Dir(abs),
 		)
 	}
@@ -318,7 +318,7 @@ func (p *DirPermissions) checkFile(path string, write bool) (string, error) {
 func checkNotProtected(abs string) error {
 	for _, part := range strings.Split(abs, string(filepath.Separator)) {
 		if sandbox.IsProtectedName(part) {
-			return fmt.Errorf("accès refusé : %q est un fichier protégé (configuration, état du harnais ou secret de l'utilisateur), jamais accessible aux outils du modèle — ne réessaie pas", abs)
+			return fmt.Errorf("access denied: %q is a protected file (configuration, harness state or user secret), never accessible to the model's tools — do not retry", abs)
 		}
 	}
 	return nil
@@ -339,11 +339,11 @@ func checkExistingFile(abs string, write bool) error {
 		return nil // fichier à créer : seul le répertoire compte
 	}
 	if !sandboxCanAccess(abs, write) {
-		mode := "lecture"
+		mode := "read"
 		if write {
-			mode = "écriture"
+			mode = "write"
 		}
-		return fmt.Errorf("accès refusé : le fichier %q n'est pas accessible en %s au compte sandbox %q (droits du fichier lui-même, ex: 600), même si son répertoire l'est", abs, mode, sandbox.User)
+		return fmt.Errorf("access denied: file %q is not accessible for %s to the sandbox account %q (permissions of the file itself, e.g. 600), even though its directory is", abs, mode, sandbox.User)
 	}
 	return nil
 }
@@ -358,7 +358,7 @@ func checkExistingFile(abs string, write bool) error {
 func (p *DirPermissions) RequestAccess(ctx context.Context, dir, reason string) (bool, error) {
 	abs, err := canonicalPath(dir)
 	if err != nil {
-		return false, fmt.Errorf("chemin invalide %q: %w", dir, err)
+		return false, fmt.Errorf("invalid path %q: %w", dir, err)
 	}
 
 	if p.checkAccess(abs, false) {
@@ -406,7 +406,7 @@ func (p *DirPermissions) RequestAccess(ctx context.Context, dir, reason string) 
 		nearest := nearestExisting(abs)
 		if !sandboxCanAccess(nearest, false) || !sandboxCanAccess(nearest, true) {
 			return false, fmt.Errorf(
-				"octroi accepté mais l'accès réel (lecture/écriture) du compte sandbox à %q échoue toujours juste après — incohérence à diagnostiquer plutôt qu'un octroi silencieusement inefficace ; réessayer peut suffire si c'était transitoire",
+				"grant accepted but the sandbox account's actual access (read/write) to %q still fails right afterwards — an inconsistency to diagnose rather than a silently ineffective grant; retrying may be enough if it was transient",
 				abs,
 			)
 		}
@@ -450,7 +450,7 @@ func resyncGranted(abs string) error {
 		return nil
 	}
 	if err := sandboxGrant(abs); err != nil {
-		return fmt.Errorf("répertoire %q déjà autorisé, mais la réapplication des droits du groupe %q a échoué : %w", abs, sandbox.Group, err)
+		return fmt.Errorf("directory %q already authorized, but reapplying the permissions of group %q failed: %w", abs, sandbox.Group, err)
 	}
 	return nil
 }
@@ -478,7 +478,7 @@ func checkNotTooBroad(abs string) error {
 	if !broad {
 		return nil
 	}
-	return fmt.Errorf("accès refusé sans demander : %q est trop large (racine, répertoire système, répertoire personnel ou l'un de ses parents) — demande l'accès à un sous-répertoire précis (ex: le dossier du projet concerné). Pour run_shell, le bot doit être lancé depuis ce sous-répertoire", abs)
+	return fmt.Errorf("access denied without asking: %q is too broad (root, system directory, home directory or one of its parents) — request access to a specific subdirectory (e.g. the folder of the relevant project). For run_shell, the bot must be launched from that subdirectory", abs)
 }
 
 func loadAllowedDirsFile(path string) ([]string, error) {
@@ -494,7 +494,7 @@ func loadAllowedDirsFile(path string) ([]string, error) {
 	}
 	var dirs []string
 	if err := json.Unmarshal(data, &dirs); err != nil {
-		return nil, fmt.Errorf("contenu invalide: %w", err)
+		return nil, fmt.Errorf("invalid content: %w", err)
 	}
 	return dirs, nil
 }

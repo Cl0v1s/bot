@@ -26,14 +26,14 @@ type ListDirTool struct {
 func (t *ListDirTool) Name() string { return "list_dir" }
 
 func (t *ListDirTool) Description() string {
-	return "Liste les fichiers et sous-répertoires d'un répertoire local (comme `ls`), sans lire leur contenu ni les modifier. Contrairement aux autres outils fichiers, accessible pour n'importe quel répertoire lisible par le processus, sans permission ni confirmation préalable : utile pour explorer une arborescence avant de demander l'accès à un répertoire précis (request_directory_access) pour le lire ou y écrire. Ne l'utilise PAS pour retrouver un fichier ou un symbole dont tu ne connais pas l'emplacement (pas de list_dir en cascade dans les sous-répertoires) : utilise search_files, qui cherche par nom et par contenu, récursivement, en un seul appel."
+	return "Lists the files and subdirectories of a local directory (like `ls`), without reading their contents or modifying them. Unlike the other file tools, it works on any directory readable by the process, with no prior permission or confirmation: useful to explore a tree before requesting access to a specific directory (request_directory_access) to read or write it. Do NOT use it to find a file or symbol whose location you do not know (no cascading list_dir through subdirectories): use search_files, which searches by name and by content, recursively, in a single call."
 }
 
 func (t *ListDirTool) ParametersSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"path": {"type": "string", "description": "Chemin ABSOLU du répertoire à lister. Un chemin relatif est refusé."}
+			"path": {"type": "string", "description": "ABSOLUTE path of the directory to list. A relative path is rejected."}
 		},
 		"required": ["path"],
 		"additionalProperties": false
@@ -50,7 +50,7 @@ func (t *ListDirTool) Call(ctx context.Context, argsJSON string) (string, error)
 		return "", err
 	}
 	if args.Path == "" {
-		return "", fmt.Errorf(`paramètre "path" requis`)
+		return "", fmt.Errorf(`parameter "path" required`)
 	}
 	args.Path = cleanModelPath(args.Path)
 	if err := requireAbsolutePath("path", args.Path); err != nil {
@@ -61,10 +61,10 @@ func (t *ListDirTool) Call(ctx context.Context, argsJSON string) (string, error)
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", fmt.Errorf("lecture de %q: %w", dir, err)
+		return "", fmt.Errorf("reading %q: %w", dir, err)
 	}
 	if len(entries) == 0 {
-		return "[répertoire vide]", nil
+		return "[empty directory]", nil
 	}
 
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
@@ -89,7 +89,7 @@ func (t *ListDirTool) Call(ctx context.Context, argsJSON string) (string, error)
 		b.WriteString("\n")
 	}
 	if truncated {
-		fmt.Fprintf(&b, "[... tronqué : %d/%d entrées affichées ...]\n", maxEntries, total)
+		fmt.Fprintf(&b, "[... truncated: %d/%d entries shown ...]\n", maxEntries, total)
 	}
 	return strings.TrimRight(b.String(), "\n"), nil
 }

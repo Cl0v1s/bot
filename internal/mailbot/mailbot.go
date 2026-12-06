@@ -420,7 +420,7 @@ func handleMessage(ctx context.Context, client *llm.Client, ic *imapclient.Clien
 
 	body := parsed.Body
 	if opts.MaxBodyChars > 0 && len(body) > opts.MaxBodyChars {
-		body = truncateUTF8(body, opts.MaxBodyChars) + "\n[... contenu tronqué ...]"
+		body = truncateUTF8(body, opts.MaxBodyChars) + "\n[... content truncated ...]"
 	}
 
 	// Volontairement aucun framing ni métadonnée (pas de "De:"/"Sujet:", pas

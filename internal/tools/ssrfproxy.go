@@ -41,7 +41,7 @@ type ssrfProxy struct {
 func startSSRFProxy() (*ssrfProxy, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return nil, fmt.Errorf("démarrage du proxy de filtrage SSRF: %w", err)
+		return nil, fmt.Errorf("starting SSRF filtering proxy: %w", err)
 	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second, Control: ssrfControl}
 	p := &ssrfProxy{
@@ -95,13 +95,13 @@ func (p *ssrfProxy) serve(w http.ResponseWriter, r *http.Request) {
 // deny répond 403 : le navigateur affiche alors une erreur de connexion
 // via proxy, et la navigation échoue côté browser_fetch.
 func deny(w http.ResponseWriter, err error) {
-	http.Error(w, "bloqué par le filtre SSRF: "+err.Error(), http.StatusForbidden)
+	http.Error(w, "blocked by SSRF filter: "+err.Error(), http.StatusForbidden)
 }
 
 func (p *ssrfProxy) tunnel(w http.ResponseWriter, r *http.Request) {
 	hj, ok := w.(http.Hijacker)
 	if !ok {
-		http.Error(w, "hijack indisponible", http.StatusInternalServerError)
+		http.Error(w, "hijack unavailable", http.StatusInternalServerError)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
@@ -146,7 +146,7 @@ var hopByHop = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-A
 
 func (p *ssrfProxy) forward(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Host == "" || (r.URL.Scheme != "http" && r.URL.Scheme != "https") {
-		http.Error(w, "requête proxy absolue attendue", http.StatusBadRequest)
+		http.Error(w, "absolute proxy request expected", http.StatusBadRequest)
 		return
 	}
 	out := r.Clone(r.Context())

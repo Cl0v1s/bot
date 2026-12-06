@@ -183,7 +183,7 @@ func TestRunInjectsNudgeAfterConsecutiveShellFailures(t *testing.T) {
 
 	foundNudge := false
 	for _, m := range conv.Messages {
-		if m.Role == "user" && strings.Contains(m.Content, "2 appels run_shell") {
+		if m.Role == "user" && strings.Contains(m.Content, "2 run_shell calls") {
 			foundNudge = true
 		}
 	}
@@ -237,7 +237,7 @@ func TestRunDoesNotInjectNudgeWhenDisabled(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	for _, m := range conv.Messages {
-		if m.Role == "user" && strings.Contains(m.Content, "run_shell") && strings.Contains(m.Content, "harnais") {
+		if m.Role == "user" && strings.Contains(m.Content, "run_shell") && strings.Contains(m.Content, "harness") {
 			t.Fatalf("nudge injecté malgré maxConsecutiveShellFailures=0 (désactivé): %+v", conv.Messages)
 		}
 	}
@@ -289,7 +289,7 @@ func TestRunResetsCounterOnShellSuccess(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	for _, m := range conv.Messages {
-		if m.Role == "user" && strings.Contains(m.Content, "harnais") {
+		if m.Role == "user" && strings.Contains(m.Content, "harness") {
 			t.Fatalf("nudge injecté alors que les échecs n'étaient pas consécutifs (succès entre les deux): %+v", conv.Messages)
 		}
 	}
@@ -420,9 +420,9 @@ func TestAppendToolUsagePromptIncludesVerification(t *testing.T) {
 	}
 }
 
-func TestDatePromptFrench(t *testing.T) {
+func TestDatePrompt(t *testing.T) {
 	got := DatePrompt(time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC))
-	want := "Date actuelle : lundi 30 novembre 2026 (2026-11-30)."
+	want := "Current date: Monday 30 November 2026 (2026-11-30)."
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -431,7 +431,7 @@ func TestDatePromptFrench(t *testing.T) {
 func TestAppendToolUsagePromptIncludesCompletionCheck(t *testing.T) {
 	conv := convo.New("base", 0, 0, 0)
 	AppendToolUsagePrompt(conv)
-	if !strings.Contains(conv.SystemPrompt, "vérification finale") {
+	if !strings.Contains(conv.SystemPrompt, "verification rule") {
 		t.Error("CompletionCheckPrompt absent du system prompt")
 	}
 }

@@ -560,7 +560,7 @@ func (s *Store) Describe(ctx context.Context, query string, depth int, relation 
 		return "", err
 	}
 	if nodes == 0 {
-		return "L'ontologie est vide : aucun concept n'a encore été extrait des conversations.", nil
+		return "The ontology is empty: no concept has been extracted from conversations yet.", nil
 	}
 	if query == "" {
 		return s.overview(ctx, nodes, edges)
@@ -571,7 +571,7 @@ func (s *Store) Describe(ctx context.Context, query string, depth int, relation 
 		return "", err
 	}
 	if len(matched) == 0 {
-		return fmt.Sprintf("Aucun concept ne correspond à %q (l'ontologie contient %d concepts, %d relations). Essaie un synonyme, un terme connexe, un fragment plus court, ou une alternative d'expressions (ex: \"api|rest|http\"), ou un appel sans \"query\" pour un aperçu.", query, nodes, edges), nil
+		return fmt.Sprintf("No concept matches %q (the ontology contains %d concepts, %d relations). Try a synonym, a related term, a shorter fragment, or an alternation of expressions (e.g. \"api|rest|http\"), or a call without \"query\" for an overview.", query, nodes, edges), nil
 	}
 
 	var b strings.Builder
@@ -611,7 +611,7 @@ func (s *Store) Describe(ctx context.Context, query string, depth int, relation 
 		}
 		for _, e := range rows {
 			if lines >= maxOutputLines {
-				b.WriteString("[résultat tronqué]\n")
+				b.WriteString("[result truncated]\n")
 				return b.String(), nil
 			}
 			other, arrow := e.target, fmt.Sprintf("--%s-->", e.typ)
@@ -635,7 +635,7 @@ func (s *Store) Describe(ctx context.Context, query string, depth int, relation 
 
 func (s *Store) overview(ctx context.Context, nodes, edges int) (string, error) {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Ontologie : %d concepts, %d relations.\n", nodes, edges)
+	fmt.Fprintf(&b, "Ontology: %d concepts, %d relations.\n", nodes, edges)
 
 	var rels []string
 	if err := s.query(ctx, `SELECT type, COUNT(*) FROM edges GROUP BY type ORDER BY COUNT(*) DESC, type LIMIT 30`, nil, func(st *sqlite.Stmt) error {
@@ -645,10 +645,10 @@ func (s *Store) overview(ctx context.Context, nodes, edges int) (string, error) 
 		return "", err
 	}
 	if len(rels) > 0 {
-		fmt.Fprintf(&b, "Types de relations : %s\n", strings.Join(rels, ", "))
+		fmt.Fprintf(&b, "Relation types: %s\n", strings.Join(rels, ", "))
 	}
 
-	b.WriteString("Concepts les plus connectés :\n")
+	b.WriteString("Most connected concepts:\n")
 	cache := map[int64]nodeInfo{}
 	var ids []int64
 	if err := s.query(ctx, `SELECT n.id FROM nodes n

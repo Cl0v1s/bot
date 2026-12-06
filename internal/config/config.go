@@ -41,6 +41,11 @@ type Config struct {
 	// rechargement automatique du modèle (voir llm.Client.Parallel). 0 = non
 	// transmis (défaut du serveur).
 	LLMParallel int
+	// LLMCacheRAMMiB : plafond (Mio) du cache d'invites en RAM de llama-server,
+	// demandé lors d'un rechargement automatique (voir llm.Client.CacheRAMMiB).
+	// nil = non transmis (défaut du serveur) ; 0 = cache désactivé ; -1 = sans
+	// limite.
+	LLMCacheRAMMiB *int
 	// LLMDisableVision : demande de charger le modèle sans projecteur vision
 	// (voir llm.Client.DisableVision).
 	LLMDisableVision bool
@@ -412,6 +417,15 @@ func Load() Config {
 		llmParallel = 1
 	}
 
+	// Vide ou invalide : non transmis. 0 est une vraie valeur (cache désactivé),
+	// d'où le pointeur.
+	var llmCacheRAM *int
+	if v := strings.TrimSpace(getenv("LLM_CACHE_RAM", "")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= -1 {
+			llmCacheRAM = &n
+		}
+	}
+
 	llmMaxRetries, err := strconv.Atoi(getenv("LLM_MAX_RETRIES", "5"))
 	if err != nil || llmMaxRetries < 0 {
 		llmMaxRetries = 5
@@ -535,11 +549,12 @@ func Load() Config {
 		LLMBaseURL:       getenv("LLM_BASE_URL", "http://localhost:8080/v1"),
 		LLMAPIKey:        getenvAllowEmpty("LLM_API_KEY", "sk-local"),
 		LLMModel:         getenv("LLM_MODEL", "local-model"),
-		SystemPrompt:     getenv("SYSTEM_PROMPT", "Tu es un assistant utile et concis. Réponds dans la langue de l'utilisateur. Si tu ne sais pas ou n'as pas pu faire quelque chose, dis-le clairement plutôt que d'inventer. N'annonce jamais une action que tu n'as pas réellement effectuée."),
+		SystemPrompt:     getenv("SYSTEM_PROMPT", "You are a helpful and concise assistant. Always answer the user in the user's own language (French by default). If you do not know or could not do something, say so clearly rather than making things up. Never announce an action you did not actually perform."),
 		LLMTimeout:       llmTimeout,
 		LLMMaxTokens:     llmMaxTokens,
 		LLMMaxRetries:    llmMaxRetries,
 		LLMParallel:      llmParallel,
+		LLMCacheRAMMiB:   llmCacheRAM,
 		LLMDisableVision: getenvBool("LLM_DISABLE_VISION", true),
 		LLMEnableThinking: func() *bool {
 			if os.Getenv("LLM_ENABLE_THINKING") == "" {

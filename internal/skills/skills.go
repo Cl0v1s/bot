@@ -43,95 +43,91 @@ const defaultSkillDir = "creer-une-skill"
 
 const defaultSkillContent = `---
 name: creer-une-skill
-description: Explique comment déclarer une nouvelle skill dans ce workspace (format, emplacement, en-tête). À utiliser quand on te demande de créer, ajouter ou déclarer une nouvelle skill.
+description: Explains how to declare a new skill in this workspace (format, location, header). Use when asked to create, add or declare a new skill.
 ---
-# Créer une skill
+# Creating a skill
 
-Une skill est TOUJOURS un sous-répertoire dédié de ce répertoire ("skills/")
-contenant un fichier "SKILL.md", avec un en-tête optionnel délimité par des
-lignes "---" :
+A skill is ALWAYS a dedicated subdirectory of this directory ("skills/")
+containing a "SKILL.md" file, with an optional header delimited by "---"
+lines:
 
 ` + "```" + `
-skills/nom-de-la-skill/SKILL.md
+skills/skill-name/SKILL.md
 ` + "```" + `
 
 ` + "```" + `
 ---
-name: nom-de-la-skill
-description: ce que fait la skill et quand l'utiliser
+name: skill-name
+description: what the skill does and when to use it
 ---
-Instructions détaillées pour le modèle : étapes à suivre, exemples,
-contraintes...
+Detailed instructions for the model: steps to follow, examples,
+constraints...
 ` + "```" + `
 
-Le sous-répertoire dédié permet aussi d'y ranger, si besoin, des fichiers
-annexes (exemples, scripts...) aux côtés de SKILL.md.
+The dedicated subdirectory also lets you store, if needed, auxiliary files
+(examples, scripts...) next to SKILL.md.
 
-Règles :
-- "name" et "description" sont chargés au démarrage du bot et ajoutés au
-  prompt système (liste des skills disponibles) : la description doit être
-  courte et précise, c'est elle qui permet de savoir quand lire et utiliser
-  la skill.
-- Le corps (après l'en-tête) n'est lu par le modèle que s'il appelle
-  read_file sur le chemin indiqué : les instructions détaillées peuvent donc
-  être aussi longues que nécessaire, elles ne polluent pas le contexte par
-  défaut.
-- Sans en-tête, le nom du sous-répertoire sert de nom, et la description
-  reste vide — toujours préférable de renseigner les deux explicitement.
-- Illustre toujours les instructions par des exemples concrets (une commande
-  exacte plutôt qu'une description vague, un extrait avant/après...) : une
-  skill qui ne fait qu'expliquer en abstrait est plus difficile à appliquer
-  correctement qu'une skill qui montre. Exemple ci-dessous.
+Rules:
+- "name" and "description" are loaded when the bot starts and added to the
+  system prompt (list of available skills): the description must be short
+  and precise, it is what tells you when to read and use the skill.
+- The body (after the header) is only read by the model if it calls
+  read_file on the given path: the detailed instructions can therefore be as
+  long as needed, they do not pollute the context by default.
+- Without a header, the subdirectory name is used as the name, and the
+  description stays empty — it is always better to fill in both explicitly.
+- Always illustrate instructions with concrete examples (an exact command
+  rather than a vague description, a before/after excerpt...): a skill that
+  only explains in the abstract is harder to apply correctly than one that
+  shows. Example below.
 
-Pour créer une nouvelle skill, écris un fichier à ce format dans ce
-répertoire avec create_file (déjà accessible sans permission particulière,
-c'est le workspace du bot). Une nouvelle skill n'apparaît dans la liste des
-skills disponibles qu'après redémarrage du bot : le chargement se fait une
-seule fois, au démarrage.
+To create a new skill, write a file in this format in this directory with
+create_file (already accessible without any particular permission, it is
+the bot's workspace). A new skill only appears in the list of available
+skills after the bot is restarted: loading happens only once, at startup.
 
-## Exemple : bonnes pratiques pour les appels de commande (run_shell)
+## Example: best practices for command calls (run_shell)
 
-Voici, à titre d'exemple de skill bien écrite (instructions courtes, chacune
-illustrée), des bonnes pratiques pour appeler ` + "`run_shell`" + ` :
+Here, as an example of a well-written skill (short instructions, each one
+illustrated), are best practices for calling ` + "`run_shell`" + `:
 
-**Toujours donner un exemple concret.** Mauvais : « Je vais lister les
-fichiers modifiés récemment. » Bon :
+**Always give a concrete example.** Bad: "I will list the recently modified
+files." Good:
 
 ` + "```" + `
 find . -maxdepth 2 -type f -mtime -1
 ` + "```" + `
 
-**Explorer en lecture seule avant de modifier.** Avant un ` + "`mv`" + `, vérifie d'abord
-ce que tu cibles :
+**Explore read-only before modifying.** Before a ` + "`mv`" + `, first check what you
+are targeting:
 
 ` + "```" + `
-ls -la ancien_nom.txt
-mv ancien_nom.txt nouveau_nom.txt
+ls -la old_name.txt
+mv old_name.txt new_name.txt
 ` + "```" + `
 
-**Une commande à la fois, pas de longues chaînes.** Mauvais :
+**One command at a time, no long chains.** Bad:
 ` + "`grep -rl TODO . | xargs sed -i '' 's/TODO/FIXME/g' && git diff --stat`" + `
-(un maillon peut échouer silencieusement). Préfère plusieurs appels courts,
-en vérifiant chaque résultat avant d'enchaîner.
+(a link can fail silently). Prefer several short calls, checking each result
+before moving on.
 
-**Pas besoin de ` + "`cd`" + `.** ` + "`run_shell`" + ` s'exécute déjà dans le répertoire
-autorisé courant : inutile d'enchaîner un ` + "`cd`" + ` vers le même endroit. Pour un
-autre répertoire, la commande demandera elle-même l'accès
-(` + "`request_directory_access`" + `).
+**No need for ` + "`cd`" + `.** ` + "`run_shell`" + ` already runs in the current authorized
+directory: no need to chain a ` + "`cd`" + ` to the same place. For another directory,
+the command will itself ask for access (` + "`request_directory_access`" + `).
 
-**Pas de commandes interactives.** ` + "`run_shell`" + ` n'a pas d'entrée standard :
-une commande qui attend une confirmation reste bloquée jusqu'au timeout.
-Mauvais : ` + "`npm init`" + ` (pose des questions). Bon : ` + "`npm init -y`" + `.
+**No interactive commands.** ` + "`run_shell`" + ` has no standard input: a command that
+waits for confirmation stays blocked until the timeout.
+Bad: ` + "`npm init`" + ` (asks questions). Good: ` + "`npm init -y`" + `.
 
-**Vérifie le résultat avant d'enchaîner.** Ne suppose pas qu'une commande a
-réussi : regarde la sortie réellement renvoyée avant de décrire le résultat
-ou de lancer la commande suivante.
+**Check the result before moving on.** Do not assume a command succeeded:
+look at the output actually returned before describing the result or running
+the next command.
 
-**Certaines commandes sont bloquées, pas la peine d'insister.**
-` + "`rm -rf`" + `/` + "`rm -f`" + `, le formatage de disque, l'arrêt machine, etc. sont
-refusés avant même de s'exécuter (garde-fou dans le code). Si une commande
-revient avec « motif dangereux détecté », propose une alternative plutôt que
-de la reformuler pour contourner le filtre.
+**Some commands are blocked, no point insisting.**
+` + "`rm -rf`" + `/` + "`rm -f`" + `, disk formatting, machine shutdown, etc. are refused before
+even running (safeguard in the code). If a command comes back with a
+"dangerous pattern detected" error, propose an alternative rather than
+rewording it to get around the filter.
 `
 
 // EnsureDefaults crée, si absents, les sous-répertoires des skills par
@@ -256,10 +252,10 @@ func Summary(list []Skill) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("Skills disponibles. Dès qu'une demande correspond à la description de l'une d'elles, ta TOUTE PREMIÈRE action doit être de lire son fichier (read_file sur le chemin indiqué) — avant tout autre outil, avant d'explorer par toi-même, avant d'essayer une commande à main levée pour voir si ça marche. Ne tente jamais la tâche à ta façon en te rabattant sur la skill seulement si ça échoue : lis-la d'abord, applique ensuite exactement ce qu'elle indique.\n")
+	b.WriteString("Available skills. As soon as a request matches the description of one of them, your VERY FIRST action must be to read its file (read_file on the given path) — before any other tool, before exploring on your own, before trying a command off the cuff to see if it works. Never attempt the task your own way and fall back on the skill only if that fails: read it first, then apply exactly what it says.\n")
 	for _, s := range list {
 		if s.Description != "" {
-			b.WriteString("- " + s.Name + " : " + s.Description + " [" + s.Path + "]\n")
+			b.WriteString("- " + s.Name + ": " + s.Description + " [" + s.Path + "]\n")
 		} else {
 			b.WriteString("- " + s.Name + " [" + s.Path + "]\n")
 		}
