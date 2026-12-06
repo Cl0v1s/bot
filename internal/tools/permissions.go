@@ -513,3 +513,27 @@ func saveAllowedDirsFile(path string, dirs []string) error {
 	}
 	return sandbox.WriteTrustedFile(path, data)
 }
+
+// CheckPathRead retourne le chemin canonique de path (fichier ou répertoire,
+// existant ou non) s'il se trouve dans un répertoire accordé en lecture et
+// n'est pas protégé ; sinon une erreur. Sert de garde-fou aux providers de
+// faits du moteur logique (internal/logic) : tester l'existence, les droits
+// ou lister un chemin ne doit pas révéler plus que les tools fichiers.
+// Recharge d'abord les accès persistés, pour voir ceux accordés depuis.
+func (p *DirPermissions) CheckPathRead(path string) (string, error) {
+	if p == nil {
+		return "", fmt.Errorf("no directory permissions configured")
+	}
+	_ = p.Refresh()
+	abs, err := canonicalPath(path)
+	if err != nil {
+		return "", fmt.Errorf("invalid path %q: %w", path, err)
+	}
+	if err := checkNotProtected(abs); err != nil {
+		return "", err
+	}
+	if !p.checkAccess(abs, false) {
+		return "", fmt.Errorf("directory %q is not among the authorized directories", abs)
+	}
+	return abs, nil
+}

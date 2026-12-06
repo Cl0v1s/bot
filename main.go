@@ -20,6 +20,7 @@ import (
 	"bot/internal/llm"
 	"bot/internal/localembed"
 	"bot/internal/localnlp"
+	"bot/internal/logic"
 	"bot/internal/mailbot"
 	"bot/internal/mcp"
 	"bot/internal/ontology"
@@ -148,6 +149,12 @@ func main() {
 
 	// Graphe de connaissances (voir internal/ontology) : indisponible =
 	// simple avertissement, le reste du programme fonctionne sans.
+	// Système de décision Prolog (voir internal/logic) : tout en mémoire, le
+	// temps de la session.
+	logicEngine, err := logic.New()
+	if err != nil {
+		log.Fatalf("système logique: %v", err)
+	}
 	var ontoStore *ontology.Store
 	if cfg.OntologyEnabled && (os.Args[1] == "chat" || os.Args[1] == "mail") {
 		st, err := ontology.Open(cfg.OntologyFile())
@@ -216,6 +223,8 @@ func main() {
 		}
 		toolsCfg := chat.ToolsConfig{
 			Enabled:                     toolsEnabled && cfg.ChatToolsEnabled,
+			Extra:                       tools.NewLogicTools(logicEngine),
+			Logic:                       logicEngine,
 			MCPConfigFile:               mcpConfigPath,
 			AllowedDirsFile:             allowedDirsFile,
 			WhitelistedCommandsFile:     whitelistFile,

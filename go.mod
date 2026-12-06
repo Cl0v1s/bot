@@ -23,6 +23,7 @@ require (
 	github.com/gomlx/gomlx v0.28.19 // indirect
 	github.com/gomlx/onnx-gomlx v0.5.16 // indirect
 	github.com/google/uuid v1.6.0 // indirect
+	github.com/ichiban/prolog v1.2.2 // indirect
 	github.com/knights-analytics/ortgenai v0.3.4 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/microsoft/onnxruntime/go v0.0.0-20261030073735-b5fe413d0b05 // indirect

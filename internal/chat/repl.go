@@ -21,6 +21,7 @@ import (
 	"bot/internal/agent"
 	"bot/internal/convo"
 	"bot/internal/llm"
+	"bot/internal/logic"
 	"bot/internal/mdfmt"
 	"bot/internal/ontology"
 	"bot/internal/sandbox"
@@ -31,6 +32,13 @@ import (
 // ToolsConfig paramètre les tools disponibles en mode chat.
 type ToolsConfig struct {
 	Enabled bool
+	// Extra : outils proposés au modèle même quand Enabled est faux (ex :
+	// système de décision Prolog, voir tools.NewLogicTools).
+	Extra []tools.Tool
+	// Logic : moteur Prolog des outils Extra (voir internal/logic). Non nil :
+	// les clauses ajoutées/retirées par chaque appel d'outil sont affichées
+	// en Prolog dans le REPL.
+	Logic *logic.Engine
 	// MCPConfigFile : configuration des serveurs MCP (voir internal/mcp).
 	// "" = MCP désactivé.
 	MCPConfigFile string
@@ -326,6 +334,23 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		return askYesNo(ctx, "Résoudre la vérification anti-bot de "+host+" dans Chrome, puis confirmer", "  c'est fait ? (fenêtre fermée) [o/N] "), nil
 	}
 
+	// Affichage, en Prolog, de ce que chaque appel d'outil change dans la base
+	// logique (clauses ajoutées « + » ou retirées « - », y compris les faits
+	// mesurés par les providers). Les outils s'exécutent dans la goroutine du
+	// tour : l'affichage s'intercale entre l'appel et son résultat.
+	if toolsCfg.Logic != nil {
+		toolsCfg.Logic.SetObserver(func(lines []string) {
+			var b strings.Builder
+			b.WriteString("\n╭─ prolog\n")
+			for _, l := range lines {
+				b.WriteString("│ " + l + "\n")
+			}
+			b.WriteString("╰─\n")
+			fmt.Fprint(out, color(ansiCyan, b.String()))
+		})
+		defer toolsCfg.Logic.SetObserver(nil)
+	}
+
 	var registry *tools.Registry
 	if toolsCfg.Enabled {
 		// shellAvailable : run_shell n'est proposé que si le sandbox n'est pas
@@ -453,6 +478,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			}
 		}
 		toolList = append(toolList, mcpTools...)
+		toolList = append(toolList, toolsCfg.Extra...)
 		registry = tools.NewRegistry(toolList...)
 		if !registry.Empty() {
 			agent.AppendToolUsagePrompt(conv)
@@ -463,6 +489,13 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		if registry.Has(tools.QueryOntologyToolName) {
 			agent.AppendOntologyPrompt(conv)
 		}
+	} else if len(toolsCfg.Extra) > 0 {
+		// Outils généraux coupés (voir main.go) : seuls les outils Extra
+		// sont proposés, sans les règles d'usage shell/fichiers.
+		registry = tools.NewRegistry(toolsCfg.Extra...)
+	}
+	if registry.Has(tools.LogicGetRequiresToolName) {
+		agent.AppendLogicPrompt(conv)
 	}
 
 	promptIdle := color(ansiInput, "> ")
