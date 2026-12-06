@@ -20,10 +20,10 @@ const (
 	// RecallStart / RecallEnd délimitent le bloc ajouté au message. Utilisés
 	// aussi par StripRecall, pour que ce bloc ne soit jamais pris pour un
 	// propos de l'utilisateur (extraction ontologique, détection de skills).
-	RecallStart = "[MÉMOIRE — ceci n'est PAS un message de l'utilisateur]"
-	RecallEnd   = "[FIN DE LA MÉMOIRE]"
+	RecallStart = "[MEMORY — this is NOT a message from the user]"
+	RecallEnd   = "[END OF MEMORY]"
 
-	recallIntro = "Notes issues de TA mémoire (base de connaissances construite à partir de tes conversations passées), ajoutées automatiquement parce que le message ci-dessus mentionne : %s. L'utilisateur ne les a pas écrites et ne les voit pas : ne les lui attribue jamais (« tu m'as dit... ») et n'y réponds pas comme à une demande. Elles peuvent être incomplètes ou périmées : en cas de contradiction, c'est l'utilisateur qui a raison."
+	recallIntro = "Notes from YOUR memory (a knowledge base built from your past conversations), added automatically because the message above mentions: %s. The user did not write them and cannot see them: never attribute them to the user (\"you told me...\") and do not answer them as if they were a request. They may be incomplete or outdated: in case of contradiction, the user is right."
 
 	maxRecallConcepts  = 5
 	maxRecallRelations = 6
@@ -31,6 +31,13 @@ const (
 	maxRecallChars     = 2000
 	maxRecallInput     = 4000 // runes du message analysées
 )
+
+// InjectionEnabled : interrupteur global de l'injection « mémoire » (POS/NER
+// + rappel de concepts) dans le message utilisateur. DÉBRANCHÉ sur cette
+// branche (expérience) : Annotate/AnnotateNames ne font plus que retirer les
+// balises de collage. Le code de rappel reste intact ; passer à true pour
+// rebrancher.
+var InjectionEnabled = false
 
 // Annotate retourne text suivi, si l'ontologie connaît des concepts cités
 // dans text, du bloc « mémoire » correspondant. Sans concept reconnu (ou en
@@ -45,7 +52,7 @@ func (s *Store) Annotate(ctx context.Context, text string) string {
 // récupérés dans l'ontologie (nil si rien n'a été ajouté).
 func (s *Store) AnnotateNames(ctx context.Context, text string) (string, []string) {
 	clean := strings.NewReplacer(PasteStart, "", PasteEnd, "").Replace(text)
-	if s == nil {
+	if s == nil || !InjectionEnabled {
 		return clean, nil
 	}
 	block, names, err := s.recall(ctx, text)
@@ -212,7 +219,7 @@ func (s *Store) recall(ctx context.Context, text string) (string, []string, erro
 		edges = live
 		for i, e := range edges {
 			if i == maxRecallRelations {
-				line += fmt.Sprintf("\n    (+%d autres liens)", len(edges)-i)
+				line += fmt.Sprintf("\n    (+%d more links)", len(edges)-i)
 				break
 			}
 			other, arrow := e.target, fmt.Sprintf("--%s-->", e.typ)
@@ -230,7 +237,7 @@ func (s *Store) recall(ctx context.Context, text string) (string, []string, erro
 
 	content := strings.Join(body, "\n")
 	if r := []rune(content); len(r) > maxRecallChars {
-		content = string(r[:maxRecallChars]) + "\n[... tronqué ...]"
+		content = string(r[:maxRecallChars]) + "\n[... truncated ...]"
 	}
 	return fmt.Sprintf("%s\n%s\n%s\n%s", RecallStart, fmt.Sprintf(recallIntro, strings.Join(names, ", ")), content, RecallEnd), names, nil
 }

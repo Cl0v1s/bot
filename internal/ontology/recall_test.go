@@ -30,6 +30,7 @@ func TestKeyTerms(t *testing.T) {
 }
 
 func TestRecallAnnotatesKnownConcepts(t *testing.T) {
+	enableInjection(t)
 	s := openTest(t)
 	ctx := context.Background()
 	if _, err := s.Apply(ctx, sample()); err != nil {
@@ -41,7 +42,7 @@ func TestRecallAnnotatesKnownConcepts(t *testing.T) {
 	if !strings.HasPrefix(out, msg) {
 		t.Fatalf("le message de l'utilisateur doit rester intact en tête : %q", out)
 	}
-	for _, want := range []string{RecallStart, RecallEnd, "Synapse", "Projet médical", "APPARTIENT_À", "Medicine", "PAS"} {
+	for _, want := range []string{RecallStart, RecallEnd, "Synapse", "Projet médical", "APPARTIENT_À", "Medicine", "NOT"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("bloc mémoire sans %q :\n%s", want, out)
 		}
@@ -90,6 +91,7 @@ func (f fakeTagger) KeyTerms(ctx context.Context, text string) ([]string, error)
 }
 
 func TestRecallUsesTaggerAndFallsBackOnError(t *testing.T) {
+	enableInjection(t)
 	s := openTest(t)
 	ctx := context.Background()
 	if _, err := s.Apply(ctx, sample()); err != nil {
@@ -114,6 +116,7 @@ func TestRecallUsesTaggerAndFallsBackOnError(t *testing.T) {
 }
 
 func TestNotesSupersedeAndRecall(t *testing.T) {
+	enableInjection(t)
 	s := openTest(t)
 	ctx := context.Background()
 	if _, err := s.Apply(ctx, sample()); err != nil {
@@ -131,7 +134,7 @@ func TestNotesSupersedeAndRecall(t *testing.T) {
 
 	// Seule la note active est présentée ; l'historique garde les deux.
 	out := s.Annotate(ctx, "Où en est le projet Synapse ?")
-	if !strings.Contains(out, "note n2 : déploiement le jeudi") || strings.Contains(out, "lundi") {
+	if !strings.Contains(out, "note n2: déploiement le jeudi") || strings.Contains(out, "lundi") {
 		t.Errorf("rappel :\n%s", out)
 	}
 	desc, err := s.Describe(ctx, "synapse", 1, "")
@@ -198,4 +201,12 @@ func TestCleanKeepsOrphanWithNotes(t *testing.T) {
 	if len(rep.Orphans) != 1 || rep.Orphans[0] != "Seul" {
 		t.Errorf("orphelins = %v, attendu seulement [Seul]", rep.Orphans)
 	}
+}
+
+// enableInjection rebranche l'injection mémoire (débranchée par défaut sur
+// cette branche) le temps d'un test.
+func enableInjection(t *testing.T) {
+	t.Helper()
+	InjectionEnabled = true
+	t.Cleanup(func() { InjectionEnabled = false })
 }

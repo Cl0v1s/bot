@@ -89,12 +89,32 @@ func main() {
 	}
 	// Le dossier skills/ contient toujours d'office une skill expliquant
 	// comment en déclarer de nouvelles (voir skills.EnsureDefaults).
-	if err := skills.EnsureDefaults(cfg.SkillsDir()); err != nil {
-		log.Printf("création de la skill par défaut (%s): %v", cfg.SkillsDir(), err)
+	// DÉBRANCHÉ sur cette branche (expérience) : le système de skills est
+	// conservé dans internal/skills et internal/agent/skillgate.go mais n'est
+	// plus chargé ni annoncé. Mettre skillsEnabled à true pour le rebrancher.
+	const skillsEnabled = false
+	// DÉBRANCHÉ sur cette branche (expérience) : aucun outil n'est proposé au
+	// modèle (chat ni mail). Le code des outils reste intact dans
+	// internal/tools ; mettre toolsEnabled à true pour les rebrancher (selon
+	// CHAT_TOOLS_ENABLED / MAIL_TOOLS_ENABLED), ou y enregistrer les nouveaux.
+	const toolsEnabled = false
+	// Idem pour les serveurs MCP (indépendant de toolsEnabled : MCP reste coupé
+	// même si des outils sont rebranchés). true pour les recharger.
+	const mcpEnabled = false
+	mcpConfigPath := ""
+	if mcpEnabled {
+		mcpConfigPath = filepath.Join(cfg.WorkspaceDir, mcp.ConfigFileName)
 	}
-	loadedSkills, err := skills.Load(cfg.SkillsDir())
-	if err != nil {
-		log.Printf("chargement des skills (%s): %v", cfg.SkillsDir(), err)
+	var loadedSkills []skills.Skill
+	if skillsEnabled {
+		if err := skills.EnsureDefaults(cfg.SkillsDir()); err != nil {
+			log.Printf("création de la skill par défaut (%s): %v", cfg.SkillsDir(), err)
+		}
+		var err error
+		loadedSkills, err = skills.Load(cfg.SkillsDir())
+		if err != nil {
+			log.Printf("chargement des skills (%s): %v", cfg.SkillsDir(), err)
+		}
 	}
 	systemPrompt := cfg.SystemPrompt
 	if summary := skills.Summary(loadedSkills); summary != "" {
@@ -106,12 +126,13 @@ func main() {
 	systemPrompt += "\n\n" + agent.ReflectionPrompt
 	systemPrompt += "\n\n" + agent.TypoPrompt
 	systemPrompt += "\n\n" + agent.DatePrompt(time.Now())
-	systemPrompt += "\n\n" + agent.WorkspacePrompt(cfg.WorkspaceDir, cfg.SkillsDir(), cfg.ScratchpadDir())
+	systemPrompt += "\n\n" + agent.WorkspacePrompt(cfg.WorkspaceDir, cfg.SkillsDir(), cfg.ScratchpadDir(), skillsEnabled)
 
 	client := llm.New(cfg.LLMBaseURL, cfg.LLMAPIKey, cfg.LLMModel)
 	client.HTTPClient.Timeout = cfg.LLMTimeout
 	client.ContextTokens = cfg.ContextMaxTokens
 	client.Parallel = cfg.LLMParallel
+	client.CacheRAMMiB = cfg.LLMCacheRAMMiB
 	client.DisableVision = cfg.LLMDisableVision
 	client.MaxTokens = cfg.LLMMaxTokens
 	client.EnableThinking = cfg.LLMEnableThinking
@@ -194,8 +215,8 @@ func main() {
 			tts = &voice.Speaker{Cmd: cfg.VoiceTTSCmd}
 		}
 		toolsCfg := chat.ToolsConfig{
-			Enabled:                     cfg.ChatToolsEnabled,
-			MCPConfigFile:               filepath.Join(cfg.WorkspaceDir, mcp.ConfigFileName),
+			Enabled:                     toolsEnabled && cfg.ChatToolsEnabled,
+			MCPConfigFile:               mcpConfigPath,
 			AllowedDirsFile:             allowedDirsFile,
 			WhitelistedCommandsFile:     whitelistFile,
 			SandboxUserEnabled:          cfg.SandboxUserEnabled,
@@ -287,7 +308,7 @@ func main() {
 			AgentMaxSteps:                    cfg.AgentMaxSteps,
 			AgentMaxConsecutiveShellFailures: cfg.AgentMaxConsecutiveShellFailures,
 		}
-		if cfg.MailToolsEnabled {
+		if toolsEnabled && cfg.MailToolsEnabled {
 			// Mode mail : pas d'humain pour approuver une demande d'accès en
 			// direct (grant=nil) — request_directory_access y renverra donc
 			// toujours un refus explicite. Les répertoires accessibles sont
@@ -416,7 +437,7 @@ func main() {
 				}
 			}
 
-			mcpTools, mcpStatus, closeMCP := tools.LoadMCPToolsStatus(ctx, filepath.Join(cfg.WorkspaceDir, mcp.ConfigFileName), func(m string) { log.Printf("mode mail: %s", m) })
+			mcpTools, mcpStatus, closeMCP := tools.LoadMCPToolsStatus(ctx, mcpConfigPath, func(m string) { log.Printf("mode mail: %s", m) })
 			defer closeMCP()
 			if len(mcpStatus) == 0 {
 				log.Printf("mode mail: MCP : aucun serveur configuré")

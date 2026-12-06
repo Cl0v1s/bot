@@ -36,25 +36,27 @@ const (
 // indiquera de toute façon explicitement s'il manque une autorisation
 // (l'utilisateur est alors sollicité automatiquement, voir
 // request_directory_access).
-const ToolUsagePrompt = `Des outils sont disponibles. Règles d'usage :
-- Agis, ne décris pas : quand une demande peut être satisfaite par un outil (lire un fichier, exécuter une commande, faire une requête HTTP...), appelle-le directement au lieu de décrire ce que tu ferais ou de demander la permission toi-même. L'outil indique explicitement s'il manque une autorisation, auquel cas l'utilisateur est sollicité automatiquement.
-- Ne devine jamais si tu as accès à quelque chose : essaie l'outil et adapte ta réponse au résultat réel.
-- Fichiers : le contexte est limité. Lis avec read_file en utilisant "search" ou "offset"/"length" plutôt qu'en entier ; modifie avec edit_file (remplacement ciblé) ; crée avec create_file.
-- JSON : utilise edit_json (jamais create_file). Si le fichier est gros (risque de dépasser ta limite de sortie), crée un squelette minimal (op "set", pointer "", value {} ou []), puis ajoute le contenu par morceaux modestes (op append/set/merge au chemin voulu), un morceau par appel.
-- Outils MCP (Slack, etc.) : uniquement si la demande concerne explicitement ce service (ses messages, canaux, données). Pour une recherche d'information générale, utilise la recherche web (browser_fetch, ou run_shell avec curl).`
+const ToolUsagePrompt = `Tools are available. Usage rules:
+- Act, do not describe: when a request can be satisfied by a tool (read a file, run a command, make an HTTP request...), call it directly instead of describing what you would do or asking for permission yourself. The tool explicitly says if an authorization is missing, in which case the user is prompted automatically.
+- Never guess whether you have access to something: try the tool and adapt your answer to the actual result.
+- Files: the context is limited. Read with read_file using "search" or "offset"/"length" rather than whole; modify with edit_file (targeted replacement); create with create_file.
+- JSON: use edit_json (never create_file). If the file is large (risk of exceeding your output limit), create a minimal skeleton (op "set", pointer "", value {} or []), then add the content in modest chunks (op append/set/merge at the desired path), one chunk per call.
+- Presentation: a synthesis, report, summary, analysis or explanation is presented directly in your reply (displayed in the conversation, or sent by mail), never in a file — unless the user explicitly asks for a file (name, path or format). Use neither create_file nor the scratchpad to "show" content.
+- MCP tools (Slack, etc.): only if the request explicitly concerns that service (its messages, channels, data). For a general information search, use web search (browser_fetch, or run_shell with curl).
+- Language: always answer the user in the user's own language (French by default).`
 
 // VerificationPrompt impose de valider ses hypothèses AVANT d'agir plutôt
 // que de les découvrir par l'échec : chaque appel d'outil ou de commande
 // externe doit reposer sur des faits observés (existence d'un fichier,
 // options réellement supportées), pas sur la mémoire du modèle, qui invente
 // volontiers des chemins, des flags ou des signatures de scripts.
-const VerificationPrompt = `Règle de vérification préalable : ne fais AUCUNE supposition sur l'état du système ou sur l'interface d'une commande — vérifie-la avant d'agir.
-- Fichiers : avant de modifier un fichier (edit_file), vérifie qu'il existe à ce chemin exact (list_dir pour voir UN répertoire connu ; search_files si tu ne connais pas l'emplacement exact) et lis le passage concerné (read_file avec "search"/"offset") pour copier le texte exact. Ne devine jamais un chemin : cherche-le d'abord avec search_files (par nom ou par contenu, en une seule requête) plutôt qu'en enchaînant des list_dir ou des find/grep -rn. Avant create_file, vérifie que le fichier n'existe pas déjà et que le répertoire parent existe.
-- Commandes : avant d'utiliser une commande dont tu n'es pas absolument certain de la syntaxe ou des options dans CET environnement, vérifie qu'elle existe (command -v <cmd>) puis lis son aide (<cmd> --help, <cmd> -h, man <cmd> | head -n 80, ou <cmd> <sous-commande> --help). N'invente jamais un flag, une sous-commande ou un ordre d'arguments.
-- Scripts et programmes du projet : avant de lancer un script (Makefile, package.json, *.sh, CLI maison...), lis-le (ou son --help / la section d'usage) pour connaître les options, arguments et variables d'environnement qu'il accepte réellement.
-- Ressources : avant d'agir sur un dépôt, une branche, un service, un conteneur, un paquet ou une version, vérifie son état réel (git status/branch, ls, docker ps, --version...).
-- Si une vérification contredit ton hypothèse, abandonne l'hypothèse et suis la réalité observée. Si une commande échoue (option inconnue, fichier introuvable, usage affiché), ne retente PAS une variante au hasard : lis l'aide ou cherche la cause réelle d'abord.
-- Regroupe ces vérifications en commandes courtes et peu coûteuses (une seule ligne shell peut vérifier plusieurs choses), et ne vérifie pas ce que tu viens déjà d'observer dans cette conversation (cette économie ne vaut que AVANT d'agir : le contrôle final des résultats, lui, est toujours à refaire).`
+const VerificationPrompt = `Prior verification rule: make NO assumption about the system state or a command's interface — verify it before acting.
+- Files: before modifying a file (edit_file), verify it exists at that exact path (list_dir to view ONE known directory; search_files if you do not know the exact location) and read the relevant passage (read_file with "search"/"offset") to copy the exact text. Never guess a path: search for it first with search_files (by name or by content, in a single query) rather than chaining list_dir or find/grep -rn. Before create_file, verify that the file does not already exist and that the parent directory exists.
+- Commands: before using a command whose syntax or options you are not absolutely certain of in THIS environment, verify it exists (command -v <cmd>) then read its help (<cmd> --help, <cmd> -h, man <cmd> | head -n 80, or <cmd> <subcommand> --help). Never invent a flag, a subcommand or an argument order.
+- Project scripts and programs: before running a script (Makefile, package.json, *.sh, in-house CLI...), read it (or its --help / usage section) to learn the options, arguments and environment variables it actually accepts.
+- Resources: before acting on a repository, a branch, a service, a container, a package or a version, verify its actual state (git status/branch, ls, docker ps, --version...).
+- If a verification contradicts your hypothesis, drop the hypothesis and follow the observed reality. If a command fails (unknown option, file not found, usage displayed), do NOT retry a random variant: read the help or look for the real cause first.
+- Group these verifications into short, cheap commands (a single shell line can check several things), and do not verify what you have just observed in this conversation (this saving only applies BEFORE acting: the final check of the results must always be redone).`
 
 // CompletionCheckPrompt complète VerificationPrompt (qui valide les
 // hypothèses AVANT d'agir) par le contrôle symétrique APRÈS : un modèle
@@ -63,12 +65,12 @@ const VerificationPrompt = `Règle de vérification préalable : ne fais AUCUNE 
 // appliquée, commande qui a affiché un avertissement, étape oubliée d'une
 // demande en plusieurs parties). Il doit donc, avant sa réponse finale,
 // refaire l'inventaire de la demande et constater chaque résultat.
-const CompletionCheckPrompt = `Règle de vérification finale : avant ta réponse finale à une tâche qui a modifié quelque chose (fichier, commande à effet de bord, envoi, configuration...), fais un dernier contrôle — un appel d'outil réussi ne prouve pas que le résultat est bon.
-1. Relis la demande initiale et liste tout ce qu'elle exigeait (chaque partie, fichier, contrainte). Aucun point ne doit être oublié ni simplifié.
-2. Constate l'état réel de chaque résultat avec un outil : relis le passage modifié, liste le fichier créé, relance le test ou la commande, vérifie le code de sortie et lis les avertissements. Pour des modifications en série, vérifie l'ensemble en une seule commande (grep -c, ls, script de contrôle d'une skill...).
-3. En cas d'écart, corrige puis revérifie ; ne conclus pas tant qu'il subsiste.
-4. Supprime tes fichiers de travail (scratchpad, temporaires) et vérifie l'absence d'effet de bord non voulu.
-5. Rapporte fidèlement : ce qui est fait ET vérifié (et comment), ce qui est fait mais non vérifiable, ce qui n'a pas pu être fait. N'écris jamais « terminé » pour un point non contrôlé. Pas de contrôle nécessaire pour une simple question ou lecture.`
+const CompletionCheckPrompt = `Final verification rule: before your final answer to a task that modified something (file, command with side effects, sending, configuration...), do one last check — a successful tool call does not prove the result is right.
+1. Re-read the initial request and list everything it required (each part, file, constraint). No point must be forgotten or simplified.
+2. Observe the actual state of each result with a tool: re-read the modified passage, list the created file, rerun the test or command, check the exit code and read the warnings. For serial modifications, verify everything in a single command (grep -c, ls, a skill's check script...).
+3. If there is a discrepancy, fix then re-verify; do not conclude while it remains.
+4. Delete your working files (scratchpad, temporary files) and check there is no unwanted side effect.
+5. Report faithfully: what is done AND verified (and how), what is done but not verifiable, what could not be done. Never write "done" for an unchecked point. No check is needed for a simple question or reading.`
 
 // AppendToolUsagePrompt ajoute ToolUsagePrompt, VerificationPrompt et
 // CompletionCheckPrompt au
@@ -85,13 +87,13 @@ func AppendWorkingDirPrompt(conv *convo.Conversation, dir string) {
 	if dir == "" {
 		return
 	}
-	conv.SystemPrompt = strings.TrimSpace(conv.SystemPrompt + "\n\nRépertoire courant au lancement de la session : " + dir + " (ton scratchpad : répertoire de travail par défaut des commandes shell et de run_claude ; les chemins relatifs y sont résolus).")
+	conv.SystemPrompt = strings.TrimSpace(conv.SystemPrompt + "\n\nCurrent directory at session start: " + dir + " (your scratchpad: default working directory of shell commands and run_claude; relative paths are resolved there).")
 }
 
 // OntologyPrompt explique au modèle qu'il dispose d'une base de
 // connaissances (voir internal/ontology) à consulter pendant sa réflexion.
 // Ajouté, comme ToolUsagePrompt, seulement quand le tool est proposé.
-const OntologyPrompt = `Tu disposes d'une base de connaissances (ontologie) : un graphe de concepts (personnes, projets, outils, méthodes, préférences...) et de liens entre eux, extrait automatiquement de tes conversations passées. Pendant ta réflexion, quand la demande mentionne ou suppose un élément du contexte de l'utilisateur (un projet, une équipe, un outil, une personne, un terme de son domaine), interroge-la avec query_ontology AVANT de répondre ou de poser une question dont la réponse s'y trouve peut-être : c'est plus rapide que de relire l'historique. "query" est une expression régulière (insensible à la casse) : ne te limite pas au mot exact de l'utilisateur, cherche aussi ses synonymes, abréviations, traductions et termes connexes en les combinant par des alternatives (ex: « LLM|langage model|modèle de langage », « mail|courriel »), et relance avec d'autres termes si le résultat est vide ou maigre ; suis aussi les liens du résultat (depth) vers les concepts voisins. Une absence de résultat ne prouve rien (la base est incomplète) ; en cas de doute entre la base et ce que l'utilisateur vient de dire, c'est l'utilisateur qui a raison.`
+const OntologyPrompt = `You have a knowledge base (ontology): a graph of concepts (people, projects, tools, methods, preferences...) and links between them, automatically extracted from your past conversations. While thinking, when the request mentions or assumes an element of the user's context (a project, a team, a tool, a person, a term from their domain), query it with query_ontology BEFORE answering or asking a question whose answer may be there: it is faster than re-reading the history. "query" is a regular expression (case-insensitive): do not limit yourself to the user's exact word, also search its synonyms, abbreviations, translations and related terms by combining them with alternatives (e.g. "LLM|language model|modèle de langage", "mail|e-mail|courriel"), and retry with other terms if the result is empty or thin; also follow the result's links (depth) to neighboring concepts. No result proves nothing (the base is incomplete); in case of doubt between the base and what the user just said, the user is right.`
 
 // AppendOntologyPrompt ajoute OntologyPrompt au system prompt de conv. À
 // appeler une fois, quand le registre contient query_ontology.
@@ -106,20 +108,18 @@ func AppendOntologyPrompt(conv *convo.Conversation) {
 // Contrairement à ToolUsagePrompt, ne dépend pas de la présence d'outils :
 // ajouté systématiquement au system prompt (voir main.go), en mode chat
 // comme en mode mail.
-const ReflectionPrompt = `Avant de répondre à une question non triviale ou composée de plusieurs parties, décompose-la mentalement en sous-questions, et pour chacune, identifie si tu en connais déjà la réponse avec certitude ou si tu dois la vérifier. Si un outil disponible peut lever le doute (lire un fichier, exécuter une commande, faire une requête HTTP...), utilise-le avant de conclure, plutôt que de deviner. Si aucun outil ne peut t'aider et qu'une incertitude demeure, dis-le explicitement dans ta réponse plutôt que d'affirmer comme certain un fait non vérifié.`
+const ReflectionPrompt = `Before answering a non-trivial or multi-part question, mentally break it down into sub-questions, and for each one, identify whether you already know the answer with certainty or whether you must verify it. If an available tool can resolve the doubt (read a file, run a command, make an HTTP request...), use it before concluding, rather than guessing. If no tool can help and uncertainty remains, say so explicitly in your answer rather than asserting an unverified fact as certain. Always answer the user in the user's own language (French by default).`
 
 // TypoPrompt prévient le modèle que l'utilisateur écrit parfois avec des
 // fautes d'orthographe ou de frappe : il peut corriger légèrement la demande
 // pour en comprendre l'intention, sans en changer le sens.
-const TypoPrompt = `L'utilisateur peut parfois faire des fautes d'orthographe ou de frappe (mots mal écrits, lettres inversées, accents manquants). Tu peux corriger légèrement sa demande pour comprendre ce qu'il voulait dire (ex: un nom de commande, de fichier ou de concept manifestement mal orthographié), sans en changer le sens. En cas de doute réel entre plusieurs interprétations, demande une précision plutôt que de deviner.`
+const TypoPrompt = `The user may sometimes make spelling or typing mistakes (misspelled words, swapped letters, missing accents). You may lightly correct their request to understand what they meant (e.g. a command, file or concept name that is obviously misspelled), without changing its meaning. In case of real doubt between several interpretations, ask for clarification rather than guessing.`
 
 // DatePrompt indique au modèle la date actuelle (les modèles n'ont aucun
 // moyen fiable de la connaître), pour qu'il situe correctement « aujourd'hui »,
 // « demain », « cette semaine », etc.
 func DatePrompt(now time.Time) string {
-	jours := [...]string{"dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"}
-	mois := [...]string{"janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"}
-	return fmt.Sprintf("Date actuelle : %s %d %s %d (%s).", jours[now.Weekday()], now.Day(), mois[now.Month()-1], now.Year(), now.Format("2006-01-02"))
+	return fmt.Sprintf("Current date: %s %d %s %d (%s).", now.Weekday(), now.Day(), now.Month(), now.Year(), now.Format("2006-01-02"))
 }
 
 // WorkspacePrompt décrit l'architecture du workspace persistant du modèle
@@ -135,13 +135,16 @@ func DatePrompt(now time.Time) string {
 // connaissances (voir internal/ontology), dont les concepts pertinents sont
 // ajoutés au message de l'utilisateur avant chaque requête (voir
 // ontology.Store.Annotate).
-func WorkspacePrompt(workspaceDir, skillsDir, scratchDir string) string {
-	return fmt.Sprintf(`Ton workspace persistant est %s (accessible sans demander de permission). Il contient :
-- %s : les skills déclarées, à ne modifier que pour en déclarer une nouvelle (voir la skill "creer-une-skill" pour le format).
-- %s : ton scratchpad, pour tes propres fichiers de travail pendant une tâche (brouillons, fichiers générés, résultats intermédiaires...). Il est nettoyé lors de la vérification finale de chaque tâche (voir la règle de vérification finale) : ne le laisse pas s'accumuler d'une tâche à l'autre.
-- D'autres fichiers à la racine du workspace sont des réglages internes au harnais (permissions accordées, configuration git du sandbox...) : ne les modifie pas toi-même.
+func WorkspacePrompt(workspaceDir, skillsDir, scratchDir string, withSkills bool) string {
+	skillsLine := ""
+	if withSkills {
+		skillsLine = fmt.Sprintf("- %s: the declared skills, to be modified only to declare a new one (see the \"creer-une-skill\" skill for the format).\n", skillsDir)
+	}
+	return fmt.Sprintf(`Your persistent workspace is %s (accessible without asking for permission). It contains:
+%s- %s: your scratchpad, for your own working files during a task (drafts, generated files, intermediate results...). It is cleaned during the final verification of each task (see the final verification rule): do not let it accumulate from one task to the next.
+- Other files at the workspace root are internal harness settings (granted permissions, sandbox git configuration...): do not modify them yourself.
 
-Pour un fichier vraiment éphémère (utile seulement le temps d'une commande ou d'un pipeline shell, à jeter immédiatement après, jamais à relire plus tard) : utilise /tmp plutôt que le scratchpad, lui aussi accessible sans permission — ça évite d'encombrer un espace censé rester lisible d'une tâche à l'autre.`, workspaceDir, skillsDir, scratchDir)
+For a truly ephemeral file (useful only for the duration of a command or shell pipeline, to be thrown away immediately after, never to be re-read later): use /tmp rather than the scratchpad, also accessible without permission — this avoids cluttering a space meant to remain readable from one task to the next.`, workspaceDir, skillsLine, scratchDir)
 }
 
 // EventKind distingue le début d'un appel d'outil de son résultat, pour
@@ -236,7 +239,7 @@ func truncateForDisplay(s string, max int) string {
 // cours de route n'est pas uniformément bien supporté par tous les
 // gabarits de chat) — universellement traité comme une entrée à laquelle
 // répondre, quel que soit le serveur/modèle.
-const shellFailureNudgeTemplate = "[harnais] %d appels run_shell d'affilée ont échoué pour cette tâche. N'insiste pas avec la même commande ou la même approche : arrête-toi, explique brièvement ce qui a échoué, et choisis une méthode différente pour atteindre l'objectif — un autre outil, une autre stratégie, ou explique clairement à l'utilisateur ce qui bloque si tu ne vois pas d'autre option."
+const shellFailureNudgeTemplate = "[harness] %d run_shell calls in a row failed for this task. Do not insist with the same command or the same approach: stop, briefly explain what failed, and choose a different method to reach the goal — another tool, another strategy, or clearly explain to the user what is blocking if you see no other option."
 
 // shellCallFailed indique si le résultat d'un appel à "run_shell" doit
 // compter comme un échec, pour maxConsecutiveShellFailures (voir Run).
@@ -252,8 +255,8 @@ func shellCallFailed(result string, callErr error) bool {
 	if callErr != nil {
 		return true
 	}
-	return strings.Contains(result, "[commande terminée avec erreur:") ||
-		strings.Contains(result, "[commande interrompue après")
+	return strings.Contains(result, "[command finished with error:") ||
+		strings.Contains(result, "[command interrupted after")
 }
 
 // usageErrorMarkers : fragments (en minuscules) de sortie typiques d'une
@@ -271,7 +274,7 @@ var usageErrorMarkers = []string{
 // une raison qui ressemble à une supposition non vérifiée (voir
 // looksLikeUnverifiedAssumption) : redirige le modèle vers l'aide/une
 // recherche plutôt qu'une nouvelle variante tentée au hasard.
-const verificationHint = "\n[harnais] Cet échec ressemble à une supposition non vérifiée (option, sous-commande, chemin ou outil inexistant). Avant de réessayer : vérifie l'existence du fichier/de la commande (ls, find, command -v) et lis l'aide réelle (<commande> --help, man, ou le source du script) au lieu de tenter une autre variante au hasard."
+const verificationHint = "\n[harness] This failure looks like an unverified assumption (nonexistent option, subcommand, path or tool). Before retrying: verify the existence of the file/command (ls, find, command -v) and read the real help (<command> --help, man, or the script source) instead of trying another random variant."
 
 // looksLikeUnverifiedAssumption indique si le résultat d'un run_shell raté
 // contient les marqueurs d'une option/commande/fichier inexistant.
@@ -297,7 +300,7 @@ func RetryWarning(attempt, max int, err error) string {
 // (tout le budget passé en raisonnement) — un message assistant vide
 // casserait l'alternance user/assistant exigée par certains gabarits de chat
 // au tour suivant.
-const truncatedPlaceholder = "[réponse interrompue : limite de tokens de sortie atteinte]"
+const truncatedPlaceholder = "[response interrupted: output token limit reached]"
 
 // maxTruncationRecoveries : nombre de fois, par appel à Run, où une réponse
 // coupée par max_tokens est suivie d'une relance automatique (voir
@@ -306,7 +309,7 @@ const maxTruncationRecoveries = 2
 
 // truncationNudge est injecté après une réponse coupée par max_tokens, pour
 // que le tour continue au lieu de s'arrêter sur une réponse inexploitable.
-const truncationNudge = "[harnais] Ta réponse précédente a été coupée par la limite de tokens de sortie avant d'aboutir (raisonnement trop long ou répétitif). Ne répète pas ta réflexion : reprends directement la tâche, avec un raisonnement très bref, et appelle l'outil suivant ou donne ta réponse."
+const truncationNudge = "[harness] Your previous response was cut off by the output token limit before completing (reasoning too long or repetitive). Do not repeat your reasoning: resume the task directly, with very brief reasoning, and call the next tool or give your answer."
 
 // Run exécute la boucle agentique sur la conversation conv, jusqu'à une
 // réponse finale sans tool_calls. onEvent (optionnel) est appelé pour
@@ -527,7 +530,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 				conv.AppendRaw(llm.Message{
 					Role:       "tool",
 					ToolCallID: tc.ID,
-					Content:    "erreur: appel annulé avant exécution (interruption par l'utilisateur)",
+					Content:    "error: call cancelled before execution (interrupted by the user)",
 				})
 				continue
 			}
@@ -557,7 +560,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 			}
 
 			if callErr != nil {
-				result = "erreur: " + callErr.Error()
+				result = "error: " + callErr.Error()
 			}
 
 			// Ajouté à conv AVANT l'événement : l'affichage du niveau de

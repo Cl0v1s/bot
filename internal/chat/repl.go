@@ -613,7 +613,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			// comme « mémoire » (voir ontology.Store.Annotate).
 			annotated, recalled := toolsCfg.Ontology.AnnotateNames(reqCtx, line)
 			conv.AddUser(annotated)
-			if toolsCfg.Ontology != nil {
+			if len(recalled) > 0 {
 				fmt.Fprintln(out, color(ansiGray, "["+strings.Join(recalled, ", ")+"]"))
 			}
 
@@ -775,12 +775,12 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			if msg.FinishReason == llm.FinishReasonLoop {
 				errorLine("[avertissement: boucle de répétition détectée : génération interrompue]")
 				if strings.TrimSpace(reply) == "" {
-					reply = "[réponse interrompue : boucle de répétition détectée]"
+					reply = "[response interrupted: repetition loop detected]"
 				}
 			} else if msg.FinishReason == llm.FinishReasonLength {
 				errorLine("[avertissement: réponse interrompue par la limite de tokens de sortie (max_tokens=%d, voir LLM_MAX_TOKENS) : le modèle est peut-être parti en boucle]", client.MaxTokens)
 				if strings.TrimSpace(reply) == "" {
-					reply = "[réponse interrompue : limite de tokens de sortie atteinte]"
+					reply = "[response interrupted: output token limit reached]"
 				}
 			}
 			conv.AddAssistant(reply)
