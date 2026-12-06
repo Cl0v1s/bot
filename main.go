@@ -24,6 +24,7 @@ import (
 	"bot/internal/mailbot"
 	"bot/internal/mcp"
 	"bot/internal/ontology"
+	"bot/internal/plan"
 	"bot/internal/sandbox"
 	"bot/internal/skills"
 	"bot/internal/smtpclient"
@@ -90,15 +91,13 @@ func main() {
 	}
 	// Le dossier skills/ contient toujours d'office une skill expliquant
 	// comment en déclarer de nouvelles (voir skills.EnsureDefaults).
-	// DÉBRANCHÉ sur cette branche (expérience) : le système de skills est
-	// conservé dans internal/skills et internal/agent/skillgate.go mais n'est
-	// plus chargé ni annoncé. Mettre skillsEnabled à true pour le rebrancher.
-	const skillsEnabled = false
-	// DÉBRANCHÉ sur cette branche (expérience) : aucun outil n'est proposé au
-	// modèle (chat ni mail). Le code des outils reste intact dans
-	// internal/tools ; mettre toolsEnabled à true pour les rebrancher (selon
-	// CHAT_TOOLS_ENABLED / MAIL_TOOLS_ENABLED), ou y enregistrer les nouveaux.
-	const toolsEnabled = false
+	// Skills : chargées et annoncées, mais lues via l'outil load_skill (qui
+	// les convertit en plan Prolog validé, voir internal/plan). Le rappel
+	// agent.skillgate reste débranché (WithSkills(nil) plus bas).
+	const skillsEnabled = true
+	// Outils généraux (shell, fichiers, http...) : réactivés (selon
+	// CHAT_TOOLS_ENABLED / MAIL_TOOLS_ENABLED).
+	const toolsEnabled = true
 	// Idem pour les serveurs MCP (indépendant de toolsEnabled : MCP reste coupé
 	// même si des outils sont rebranchés). true pour les recharger.
 	const mcpEnabled = false
@@ -118,7 +117,7 @@ func main() {
 		}
 	}
 	systemPrompt := cfg.SystemPrompt
-	if summary := skills.Summary(loadedSkills); summary != "" {
+	if summary := skills.SummaryWithLoad(loadedSkills); summary != "" {
 		systemPrompt += "\n\n" + summary
 	}
 	// Ajoutés systématiquement (indépendant des outils, contrairement à
@@ -150,11 +149,32 @@ func main() {
 	// Graphe de connaissances (voir internal/ontology) : indisponible =
 	// simple avertissement, le reste du programme fonctionne sans.
 	// Système de décision Prolog (voir internal/logic) : tout en mémoire, le
-	// temps de la session.
-	logicEngine, err := logic.New()
+	// temps de la session. Ses providers fichiers (exists, readable, listed,
+	// read...) passent par les mêmes permissions de répertoires que les tools
+	// fichiers (lecture seule, non interactif : un chemin non accordé reste
+	// « unknown », et un chemin protégé — .env, ~/.ssh — est refusé).
+	logicPerms := tools.NewDirPermissions(nil)
+	if err := logicPerms.WithPersistence(allowedDirsFile); err != nil {
+		log.Printf("logic: permissions de répertoires: %v", err)
+	}
+	logicPerms.AlwaysAllow(cfg.WorkspaceDir, "/tmp", os.TempDir())
+	// Plans (load_skill, complex_task) : le gestionnaire sert aussi de
+	// fournisseur de faits « LLM » au moteur (sous-agent vérificateur).
+	planMgr := plan.NewManager(plan.Config{
+		Client:    client,
+		Skills:    loadedSkills,
+		CacheFile: filepath.Join(cfg.WorkspaceDir, sandbox.PlanCacheFileName),
+		NewConv: func(system string) *convo.Conversation {
+			c := convo.New(system, cfg.ContextMaxTokens, cfg.ContextCompactAt, cfg.ContextKeepLastMsg)
+			c.MaskAt, c.KeepToolResults = cfg.ContextMaskAt, cfg.ContextKeepToolRes
+			return c
+		},
+	})
+	logicEngine, err := logic.New(logic.WithFSGuard(logicPerms.CheckPathRead), logic.WithAsker(planMgr.Ask))
 	if err != nil {
 		log.Fatalf("système logique: %v", err)
 	}
+	planMgr.SetEngine(logicEngine)
 	var ontoStore *ontology.Store
 	if cfg.OntologyEnabled && (os.Args[1] == "chat" || os.Args[1] == "mail") {
 		st, err := ontology.Open(cfg.OntologyFile())
@@ -223,8 +243,8 @@ func main() {
 		}
 		toolsCfg := chat.ToolsConfig{
 			Enabled:                     toolsEnabled && cfg.ChatToolsEnabled,
-			Extra:                       tools.NewLogicTools(logicEngine),
 			Logic:                       logicEngine,
+			Plan:                        planMgr,
 			MCPConfigFile:               mcpConfigPath,
 			AllowedDirsFile:             allowedDirsFile,
 			WhitelistedCommandsFile:     whitelistFile,
@@ -273,7 +293,7 @@ func main() {
 		// est en cours, sortie immédiate sinon). Un ctx pré-annulé par un
 		// premier signal casserait silencieusement toutes les requêtes
 		// suivantes.
-		if err := chat.Run(agent.WithSkills(context.Background(), loadedSkills), client, conv, toolsCfg, os.Stdin, os.Stdout); err != nil {
+		if err := chat.Run(agent.WithToolGate(agent.WithSkills(context.Background(), nil), planMgr), client, conv, toolsCfg, os.Stdin, os.Stdout); err != nil {
 			log.Fatalf("mode chat: %v", err)
 		}
 
@@ -456,13 +476,18 @@ func main() {
 			}
 			toolList = append(toolList, mcpTools...)
 
+			// Plans Prolog (load_skill, complex_task) : le vérificateur de faits
+			// reçoit les mêmes outils que le mail (sans ceux du plan).
+			planMgr.SetBase(tools.NewRegistry(toolList...))
+			toolList = append(toolList, planMgr.Tools()...)
+			opts.Plan = planMgr
 			opts.Tools = tools.NewRegistry(toolList...)
 			opts.ToolsPerms = perms
 		}
 		if ontoStore != nil && cfg.OntologyIdle > 0 {
 			opts.Distiller = &ontology.Distiller{Store: ontoStore, Client: client}
 		}
-		if err := mailbot.Run(agent.WithSkills(ctx, loadedSkills), client, opts); err != nil {
+		if err := mailbot.Run(agent.WithToolGate(agent.WithSkills(ctx, nil), planMgr), client, opts); err != nil {
 			log.Fatalf("mode mail: %v", err)
 		}
 

@@ -52,6 +52,8 @@ var extFSSrc string
 
 var extensions = []extension{
 	{name: "fs", src: extFSSrc, register: (*Engine).registerFS},
+	// Après fs : les états mesurés sur le disque passent avant le repli LLM.
+	{name: "llm", src: extLLMSrc, register: (*Engine).registerLLM},
 }
 
 // Value : valeur d'une condition.
@@ -105,7 +107,10 @@ type Report struct {
 type Engine struct {
 	mu       sync.Mutex
 	p        *prolog.Interpreter
-	observer func([]string) // voir trace.go
+	asker    AskFunc          // provider « LLM » : voir llm.go
+	hold     int              // >0 : notifications de l'observateur suspendues (Quietly)
+	askMemo  map[string]Value // réponses de asker pendant l\'opération en cours
+	observer func([]string)   // voir trace.go
 	prev     map[string]bool
 	fs       fsProbe // providers natifs (fs_probe/3) : voir fsprobe.go
 }

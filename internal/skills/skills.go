@@ -262,3 +262,21 @@ func Summary(list []Skill) string {
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
+
+// SummaryWithLoad est Summary pour un harnais qui fournit l'outil load_skill :
+// le modèle charge une skill par son NOM (pas de chemin à lire).
+func SummaryWithLoad(list []Skill) string {
+	if len(list) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Available skills. As soon as a request matches the description of one of them, your VERY FIRST action must be to call load_skill with its name — before any other tool, before exploring on your own. It returns the skill's instructions and a plan validated by a logic engine; then follow that plan. Never attempt the task your own way first.\n")
+	for _, s := range list {
+		if s.Description != "" {
+			b.WriteString("- " + s.Name + ": " + s.Description + "\n")
+		} else {
+			b.WriteString("- " + s.Name + "\n")
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
+}

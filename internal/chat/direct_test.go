@@ -54,3 +54,11 @@ func TestIsQueueCommandUnload(t *testing.T) {
 		t.Fatal("/unload doit être une commande de file")
 	}
 }
+
+func TestPlanCommandsAreQueueCommands(t *testing.T) {
+	for _, c := range []string{"/plan", "/plan off", "/plan cache", "/plan cache clear", "/prolog", "/prolog on", "/prolog off"} {
+		if !isQueueCommand(c) {
+			t.Errorf("%s doit être une commande, pas un message pour le modèle", c)
+		}
+	}
+}

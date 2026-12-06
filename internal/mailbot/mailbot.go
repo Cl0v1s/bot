@@ -19,6 +19,7 @@ import (
 	"bot/internal/llm"
 	"bot/internal/mdfmt"
 	"bot/internal/ontology"
+	"bot/internal/plan"
 	"bot/internal/smtpclient"
 	"bot/internal/tools"
 )
@@ -108,7 +109,10 @@ type Options struct {
 	// run_shell/write_file ici est un vecteur d'exécution de code arbitraire
 	// par injection de prompt, à n'accepter qu'en connaissance de cause (voir
 	// la mise en garde dans main.go et MAIL_ALLOW_FROM/le sandbox système).
-	Tools      *tools.Registry
+	Tools *tools.Registry
+	// Plan : plans Prolog (load_skill/complex_task). Remis à zéro avant le
+	// traitement de chaque mail : un plan ne survit pas d'un mail à l'autre.
+	Plan       *plan.Manager
 	ToolsPerms *tools.DirPermissions // rafraîchi depuis le fichier partagé à chaque cycle de poll
 	// ToolsWhitelist : commandes "as_real_user" autorisées en mode chat (voir
 	// tools.CommandWhitelist), rafraîchi à chaque cycle comme ToolsPerms.
@@ -217,6 +221,9 @@ func (o Options) getOrCreateConversation(senderAddr, subject string) *convo.Conv
 	conv.MaskAt, conv.KeepToolResults = o.ContextMaskAt, o.ContextKeepToolRes
 	if !o.Tools.Empty() {
 		agent.AppendToolUsagePrompt(conv)
+		if o.Tools.Has(plan.ComplexTaskToolName) {
+			agent.AppendPlanPrompt(conv)
+		}
 		if o.Tools.Has(tools.QueryOntologyToolName) {
 			agent.AppendOntologyPrompt(conv)
 		}
@@ -448,6 +455,9 @@ func handleMessage(ctx context.Context, client *llm.Client, ic *imapclient.Clien
 
 	var reply string
 	var accesses accessLog
+	if opts.Plan != nil {
+		opts.Plan.Clear()
+	}
 	if !opts.Tools.Empty() {
 		// Les appels d'outils et leurs résultats sont journalisés à part,
 		// nettement séparés du texte de la réponse envoyée par mail.

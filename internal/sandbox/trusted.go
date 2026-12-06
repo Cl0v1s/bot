@@ -30,6 +30,11 @@ const (
 	// MCPTokensFileName : jetons OAuth des serveurs MCP distants (secrets,
 	// lus et écrits uniquement par le bot sous l'identité réelle).
 	MCPTokensFileName = ".bot_mcp_tokens.json"
+
+	// PlanCacheFileName : cache des plans de skills (internal/plan). Protégé :
+	// un plan en cache est imposé tel quel, le modèle ne doit pas pouvoir le
+	// modifier.
+	PlanCacheFileName = ".bot_plan_cache.json"
 )
 
 // protectedNames : noms de base (fichier ou répertoire) jamais accordés au
@@ -44,6 +49,7 @@ var protectedNames = map[string]bool{
 	WhitelistedCommandsFileName: true,
 	MCPConfigFileName:           true,
 	MCPTokensFileName:           true,
+	PlanCacheFileName:           true,
 	".ssh":                      true,
 	".gnupg":                    true,
 	".netrc":                    true,
@@ -58,7 +64,7 @@ func IsProtectedName(name string) bool {
 	if protectedNames[name] {
 		return true
 	}
-	for _, state := range []string{AllowedDirsFileName, WhitelistedCommandsFileName, MCPConfigFileName, MCPTokensFileName} {
+	for _, state := range []string{AllowedDirsFileName, WhitelistedCommandsFileName, MCPConfigFileName, MCPTokensFileName, PlanCacheFileName} {
 		if strings.HasPrefix(name, state+".") {
 			return true
 		}

@@ -339,3 +339,71 @@ func TestReadIsGated(t *testing.T) {
 		t.Fatalf("lecture avec action possible: %+v", g)
 	}
 }
+
+func TestLLMProviderFallback(t *testing.T) {
+	root := t.TempDir()
+	var asked []string
+	e, err := New(WithAsker(func(ent, st string) (Value, string) {
+		asked = append(asked, ent+"/"+st)
+		if ent == "repo" && st == "propre" {
+			return True, "git status vide"
+		}
+		return Unknown, "je ne sais pas"
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.AddRule("requires", "deployer", "repo", "propre", false)
+	e.AddRule("requires", "deployer", "reseau", "joignable", false)
+
+	r := e.Check("deployer")
+	if r.Possible || len(asked) != 2 {
+		t.Fatalf("1er passage: possible=%v asked=%v", r.Possible, asked)
+	}
+	// repo/propre est maintenant connu (écrit dans status/2) : plus demandé ;
+	// reseau/joignable reste inconnu : redemandé.
+	asked = nil
+	e.Check("deployer")
+	if len(asked) != 1 || asked[0] != "reseau/joignable" {
+		t.Fatalf("2e passage: asked=%v", asked)
+	}
+	if v := e.Probe("repo", "propre").Value; v != True {
+		t.Errorf("réponse du LLM non écrite dans status/2: %s", v)
+	}
+
+	// Les états du disque ne passent JAMAIS par le LLM.
+	asked = nil
+	if v := e.Probe("file:"+root, "exists").Value; v != True || len(asked) != 0 {
+		t.Errorf("fs: %s asked=%v", v, asked)
+	}
+	// Une entité file avec un état que le disque ne mesure pas : repli LLM,
+	// avec l'entité sous forme canonique.
+	e.Probe("file:"+root, "versionne")
+	if len(asked) != 1 || asked[0] != "file:"+root+"/versionne" {
+		t.Errorf("repli pour un état non mesuré: %v", asked)
+	}
+
+	// can_do (Prolog) : faux tant que reseau est inconnu, vrai une fois établi.
+	if e.CanDo("deployer") {
+		t.Error("CanDo avec un prérequis inconnu")
+	}
+	e.SetStatus("reseau", "joignable", True)
+	if !e.CanDo("deployer") {
+		t.Error("CanDo refusé alors que tout est vrai")
+	}
+
+	// ClearRules : les règles partent, les faits restent.
+	e.ClearRules()
+	if e.Check("deployer").Known {
+		t.Error("règles non effacées")
+	}
+	if v := e.Probe("reseau", "joignable").Value; v != True {
+		t.Errorf("fait perdu par ClearRules: %s", v)
+	}
+
+	// Sans demandeur : inconnu, sans erreur.
+	e2, _ := New()
+	if v := e2.Probe("x", "y").Value; v != Unknown {
+		t.Errorf("sans demandeur: %s", v)
+	}
+}

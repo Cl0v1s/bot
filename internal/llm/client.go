@@ -664,6 +664,11 @@ func (c *Client) chatCompletionStreamOnce(ctx context.Context, messages []Messag
 		tags.feed(choice.Delta.Content, emitReasoning, emitContent)
 		if n, ok := reasoningGuard.check(reasoning.String()); ok {
 			looped, loopCutR = true, n
+		} else if c.responseFormat != nil {
+			// Sortie JSON contrainte par un schéma : ses lignes se répètent par
+			// construction ("negated": false, },...) — l'indenter produit des
+			// motifs que le détecteur prend pour une boucle. Le raisonnement
+			// reste surveillé ; la longueur est bornée par max_tokens.
 		} else if n, ok := contentGuard.check(content.String()); ok {
 			looped, loopCut = true, n
 		}

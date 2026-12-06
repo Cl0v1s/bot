@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -100,5 +101,33 @@ func TestLineLoopTail(t *testing.T) {
 	}
 	if _, ok := repeatTail("a\nb\nc\n"); ok {
 		t.Fatal("faux positif")
+	}
+}
+
+// Une sortie JSON contrainte (schéma), indentée, répète naturellement des
+// lignes : elle ne doit pas être prise pour une boucle.
+func TestConstrainedJSONNotCutAsLoop(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("{\n  \"steps\": [\n")
+	for i := 0; i < 10; i++ {
+		fmt.Fprintf(&b, "    {\n      \"action\": \"step_%d\",\n      \"requires\": [\n        {\n          \"id\": \"repo\",\n          \"state\": \"clean\",\n          \"negated\": false\n        },\n        {\n          \"id\": \"user_input\",\n          \"state\": \"provided\",\n          \"negated\": false\n        }\n      ]\n    },\n", i)
+	}
+	b.WriteString("  ]\n}")
+	full := b.String()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for i := 0; i < len(full); i += 40 {
+			j := min(i+40, len(full))
+			chunk, _ := json.Marshal(full[i:j])
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s}}]}\n\n", chunk)
+			w.(http.Flusher).Flush()
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "k", "m")
+	msg, _, err := c.ChatJSONStream(context.Background(), []Message{{Role: "user", Content: "x"}}, "plan", json.RawMessage(`{"type":"object"}`))
+	if err != nil || msg.FinishReason == FinishReasonLoop || msg.Content != full {
+		t.Fatalf("err=%v finish=%q len=%d/%d", err, msg.FinishReason, len(msg.Content), len(full))
 	}
 }

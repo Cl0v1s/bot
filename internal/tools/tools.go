@@ -32,6 +32,13 @@ type Tool interface {
 	Call(ctx context.Context, argsJSON string) (string, error)
 }
 
+// ResultDisplayer : outil dont le résultat est trop verbeux pour l'affichage
+// console (ex : texte complet d'une skill) — DisplayResult rend une version
+// courte, affichée à la place ; le modèle reçoit toujours le résultat complet.
+type ResultDisplayer interface {
+	DisplayResult(argsJSON, result string) string
+}
+
 // Registry regroupe les tools disponibles pour un appel de conversation donné.
 type Registry struct {
 	tools map[string]Tool
@@ -45,6 +52,18 @@ func NewRegistry(tools ...Tool) *Registry {
 		r.order = append(r.order, t.Name())
 	}
 	return r
+}
+
+// DisplayResult : texte à afficher pour le résultat de l'outil name (result
+// tel quel si l'outil n'implémente pas ResultDisplayer).
+func (r *Registry) DisplayResult(name, argsJSON, result string) string {
+	if r == nil {
+		return result
+	}
+	if d, ok := r.tools[name].(ResultDisplayer); ok {
+		return d.DisplayResult(argsJSON, result)
+	}
+	return result
 }
 
 func (r *Registry) Empty() bool {

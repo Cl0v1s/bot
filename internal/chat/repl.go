@@ -24,6 +24,7 @@ import (
 	"bot/internal/logic"
 	"bot/internal/mdfmt"
 	"bot/internal/ontology"
+	"bot/internal/plan"
 	"bot/internal/sandbox"
 	"bot/internal/tools"
 	"bot/internal/voice"
@@ -32,9 +33,10 @@ import (
 // ToolsConfig paramètre les tools disponibles en mode chat.
 type ToolsConfig struct {
 	Enabled bool
-	// Extra : outils proposés au modèle même quand Enabled est faux (ex :
-	// système de décision Prolog, voir tools.NewLogicTools).
-	Extra []tools.Tool
+	// Plan : plans validés par Prolog (load_skill, complex_task et contrôle des
+	// appels d'outils, voir internal/plan). Non nil et Enabled : ses deux
+	// outils sont proposés.
+	Plan *plan.Manager
 	// Logic : moteur Prolog des outils Extra (voir internal/logic). Non nil :
 	// les clauses ajoutées/retirées par chaque appel d'outil sont affichées
 	// en Prolog dans le REPL.
@@ -338,8 +340,14 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 	// logique (clauses ajoutées « + » ou retirées « - », y compris les faits
 	// mesurés par les providers). Les outils s'exécutent dans la goroutine du
 	// tour : l'affichage s'intercale entre l'appel et son résultat.
+	// showProlog : affichage brut du Prolog (programme du plan, faits ajoutés) ;
+	// coupé par défaut — /prolog on pour le voir.
+	showProlog := false
 	if toolsCfg.Logic != nil {
 		toolsCfg.Logic.SetObserver(func(lines []string) {
+			if !showProlog {
+				return
+			}
 			var b strings.Builder
 			b.WriteString("\n╭─ prolog\n")
 			for _, l := range lines {
@@ -478,7 +486,49 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			}
 		}
 		toolList = append(toolList, mcpTools...)
-		toolList = append(toolList, toolsCfg.Extra...)
+		if toolsCfg.Plan != nil {
+			// Le registre du vérificateur de faits = tous les outils actifs SAUF
+			// ceux du plan (pas de récursion) ; ses appels d'outils sont
+			// affichés, préfixés « vérification ».
+			toolsCfg.Plan.SetTrace(func(kind, msg string) {
+				code := ansiCyan
+				switch kind {
+				case plan.TraceLLM:
+					code = ansiMagenta
+				case plan.TraceGate:
+					code = ansiYellow
+				case plan.TraceAsk:
+					code = ansiGray
+				}
+				fmt.Fprint(out, color(code, msg+"\n"))
+			})
+			toolsCfg.Plan.SetProgramSink(func(title string, lines []string) {
+				if !showProlog {
+					return
+				}
+				var b strings.Builder
+				fmt.Fprintf(&b, "\n╭─ prolog › plan « %s » (%d clauses)\n", title, len(lines))
+				for _, l := range lines {
+					b.WriteString("│ " + l + "\n")
+				}
+				b.WriteString("╰─\n")
+				fmt.Fprint(out, color(ansiCyan, b.String()))
+			})
+			toolsCfg.Plan.SetBase(tools.NewRegistry(toolList...))
+			toolsCfg.Plan.SetEventSink(func(e agent.Event) {
+				code := ansiYellow
+				if e.Kind == agent.EventToolResult {
+					code = ansiGreen
+					if e.Err != nil {
+						code = ansiRed
+					}
+				} else if e.Kind == agent.EventWarning {
+					code = ansiYellow
+				}
+				fmt.Fprint(out, color(code, e.Format()))
+			})
+			toolList = append(toolList, toolsCfg.Plan.Tools()...)
+		}
 		registry = tools.NewRegistry(toolList...)
 		if !registry.Empty() {
 			agent.AppendToolUsagePrompt(conv)
@@ -489,13 +539,9 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		if registry.Has(tools.QueryOntologyToolName) {
 			agent.AppendOntologyPrompt(conv)
 		}
-	} else if len(toolsCfg.Extra) > 0 {
-		// Outils généraux coupés (voir main.go) : seuls les outils Extra
-		// sont proposés, sans les règles d'usage shell/fichiers.
-		registry = tools.NewRegistry(toolsCfg.Extra...)
 	}
-	if registry.Has(tools.LogicGetRequiresToolName) {
-		agent.AppendLogicPrompt(conv)
+	if registry.Has(plan.ComplexTaskToolName) {
+		agent.AppendPlanPrompt(conv)
 	}
 
 	promptIdle := color(ansiInput, "> ")
@@ -583,6 +629,46 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			return true, false
 		case "/context":
 			runContextCommand(out, conv)
+			return true, false
+		case "/plan cache", "/plan cache clear":
+			if toolsCfg.Plan == nil {
+				fmt.Fprintln(out, "[plans désactivés]")
+				return true, false
+			}
+			if line == "/plan cache clear" {
+				fmt.Fprintf(out, "[cache des plans vidé : %d plan(s) supprimé(s)]\n", toolsCfg.Plan.ClearCache())
+			} else {
+				fmt.Fprintf(out, "[cache des plans : %d plan(s) — /plan cache clear pour le vider]\n", toolsCfg.Plan.CacheSize())
+			}
+			return true, false
+		case "/prolog", "/prolog on", "/prolog off":
+			switch line {
+			case "/prolog on":
+				showProlog = true
+			case "/prolog off":
+				showProlog = false
+			}
+			if showProlog {
+				fmt.Fprintln(out, "[Prolog brut : affiché — /prolog off pour le masquer]")
+			} else {
+				fmt.Fprintln(out, "[Prolog brut : masqué — /prolog on pour l'afficher]")
+			}
+			return true, false
+		case "/plan", "/plan off":
+			if toolsCfg.Plan == nil {
+				fmt.Fprintln(out, "[plans désactivés]")
+				return true, false
+			}
+			if line == "/plan off" {
+				toolsCfg.Plan.Clear()
+				fmt.Fprintln(out, "[plan abandonné : les appels d'outils ne sont plus filtrés]")
+				return true, false
+			}
+			if d := toolsCfg.Plan.Describe(); d != "" {
+				fmt.Fprintln(out, d)
+			} else {
+				fmt.Fprintln(out, "[aucun plan actif]")
+			}
 			return true, false
 		case "/unload":
 			if toolsCfg.Ontology != nil {
@@ -1342,7 +1428,8 @@ func isQueueCommand(line string) bool {
 		return true
 	}
 	switch line {
-	case "/exit", "/quit", "/new", "/reset", "/stats", "/context", "/compact", "/unload":
+	case "/exit", "/quit", "/new", "/reset", "/stats", "/context", "/compact", "/unload",
+		"/plan", "/plan off", "/plan cache", "/plan cache clear", "/prolog", "/prolog on", "/prolog off":
 		return true
 	}
 	return isOntologyCommand(line) || isThinkCommand(line)

@@ -26,7 +26,8 @@ func (e *Engine) SetObserver(fn func(lines []string)) {
 // emit calcule la différence avec l'instantané précédent et la signale.
 // Verrou pris.
 func (e *Engine) emit() {
-	if e.observer == nil {
+	e.endOp()
+	if e.observer == nil || e.hold > 0 {
 		return
 	}
 	cur := e.snapshot()
@@ -49,6 +50,10 @@ func (e *Engine) emit() {
 	sort.Strings(added)
 	e.observer(append(removed, added...))
 }
+
+// endOp marque la fin d'une opération du moteur : la mémoire des réponses du
+// provider LLM (askMemo) est oubliée, la suivante redemandera. Verrou pris.
+func (e *Engine) endOp() { e.askMemo = nil }
 
 // snapshot : toutes les clauses dynamiques de la base, en texte Prolog.
 // Verrou pris.
@@ -89,4 +94,35 @@ func ruleLine(kind string, r ruleRow) string {
 
 func providerLine(p providerRow) string {
 	return fmt.Sprintf("fact_provider(%s, %s).", quoteEntity(p.ent), quote(p.hint))
+}
+
+// Quietly exécute fn sans notifier l'observateur de chaque modification
+// (l'appelant affiche lui-même le résultat, voir Program) ; l'instantané de
+// référence est remis à jour ensuite.
+func (e *Engine) Quietly(fn func()) {
+	e.mu.Lock()
+	e.hold++
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		e.hold--
+		if e.hold == 0 && e.observer != nil {
+			e.prev = e.snapshot()
+		}
+		e.mu.Unlock()
+	}()
+	fn()
+}
+
+// Program : toute la base courante en texte Prolog (règles requires/causes,
+// providers déclarés, faits status/not_status), une clause par ligne, triée.
+func (e *Engine) Program() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	lines := make([]string, 0)
+	for l := range e.snapshot() {
+		lines = append(lines, l)
+	}
+	sort.Strings(lines)
+	return lines
 }
