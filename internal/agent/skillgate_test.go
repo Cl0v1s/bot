@@ -67,24 +67,6 @@ func TestCommandNotFound(t *testing.T) {
 	}
 }
 
-func TestAnnouncedUnreadSkills(t *testing.T) {
-	list := []skills.Skill{{Name: "web-researcher", Path: "/ws/skills/web-researcher/SKILL.md"}}
-	note := "Je vais utiliser le `web-researcher` pour trouver le guide."
-	if got := announcedUnreadSkills(list, note, nil); len(got) != 1 {
-		t.Errorf("got %v", got)
-	}
-	if got := announcedUnreadSkills(list, "je cherche sur slack", nil); len(got) != 0 {
-		t.Errorf("faux positif : %v", got)
-	}
-	read := []llm.Message{{ToolCalls: []llm.ToolCall{call("read_file", `{"path":"/ws/skills/web-researcher/SKILL.md"}`)}}}
-	if got := announcedUnreadSkills(list, note, read); len(got) != 0 {
-		t.Errorf("skill déjà lue : %v", got)
-	}
-	if n := skillAnnouncedNudge(list); !strings.Contains(n, "read_file") || !strings.Contains(n, list[0].Path) {
-		t.Errorf("nudge = %q", n)
-	}
-}
-
 func TestRelevantSkillsTypoAndInternet(t *testing.T) {
 	list := []skills.Skill{{Name: "web-researcher", Path: "/ws/skills/web-researcher/SKILL.md", Description: "Recherche web / internet via DuckDuckGo"}}
 	req := "Fait une rehcerche internet pour me repondre: j'ai un compte privé instagram"

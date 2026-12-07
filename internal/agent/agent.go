@@ -14,7 +14,6 @@ import (
 
 	"bot/internal/convo"
 	"bot/internal/llm"
-	"bot/internal/skills"
 	"bot/internal/tools"
 )
 
@@ -355,9 +354,6 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 	// d'affilée en ce moment".
 	consecutiveShellFailures := 0
 	truncationRecoveries := 0
-	// skillsNudged : skills déjà signalées comme annoncées-sans-être-lues
-	// dans ce Run, pour ne bloquer qu'une fois chacune (pas de boucle).
-	skillsNudged := map[string]bool{}
 	// Rappel de skill ajouté à la demande de l'utilisateur AVANT que le modèle
 	// n'agisse (voir skillReminder) : plus efficace qu'un refus a posteriori.
 	if all := skillsFromContext(ctx); len(all) > 0 {
@@ -488,37 +484,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 			}
 		}
 
-		// Garde-fou de cohérence : le modèle a cité une skill dans sa
-		// réflexion mais n'en lit pas le fichier dans ce lot. On n'exécute
-		// pas le lot (chaque appel reçoit tout de même son résultat "tool")
-		// et on lui rappelle de lire la skill d'abord. Une fois par skill.
-		var skillBlock string
-		if all := skillsFromContext(ctx); len(all) > 0 {
-			note := msg.ReasoningContent + "\n" + msg.Content
-			var fresh []skills.Skill
-			for _, sk := range announcedUnreadSkills(all, note, conv.Full()) {
-				if !skillsNudged[sk.Path] {
-					skillsNudged[sk.Path] = true
-					fresh = append(fresh, sk)
-				}
-			}
-			if len(fresh) > 0 {
-				skillBlock = skillAnnouncedNudge(fresh)
-				if onEvent != nil {
-					onEvent(Event{Kind: EventWarning, Result: "skill annoncée mais non lue : lot d'appels non exécuté"})
-				}
-			}
-		}
-
 		for _, tc := range msg.ToolCalls {
-			if skillBlock != "" {
-				conv.AppendRaw(llm.Message{Role: "tool", ToolCallID: tc.ID, Content: skillBlock})
-				if onEvent != nil {
-					onEvent(Event{Kind: EventToolCall, Tool: tc.Function.Name, Args: tc.Function.Arguments})
-					onEvent(Event{Kind: EventToolResult, Tool: tc.Function.Name, Result: skillBlock})
-				}
-				continue
-			}
 			// Annulé (Ctrl+C...) en cours de lot : les appels restants ne sont
 			// PAS exécutés (un edit_file/create_file ne regarde pas ctx et
 			// s'appliquerait quand même), mais chacun reçoit son résultat
