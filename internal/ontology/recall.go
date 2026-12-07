@@ -28,8 +28,27 @@ const (
 	maxRecallConcepts  = 5
 	maxRecallRelations = 6
 	maxRecallNotes     = 3
-	maxRecallChars     = 2000
-	maxRecallInput     = 4000 // runes du message analysées
+	maxRecallChars     = 4000
+	maxUnknownTerms    = 3 // termes plausibles absents de la mémoire, signalés au modèle
+
+	// Consigne ajoutée quand des termes sont absents de la mémoire.
+	unknownHint = "Si la demande en dépend, tu peux chercher sur internet les termes publics (technologies, bibliothèques, CVE). Pour un nom qui ressemble à un projet ou un outil interne, demande à l'utilisateur ou cherche dans GitLab, Slack ou Notion, ne l'envoie pas à un moteur de recherche."
+	// Entête du bloc quand AUCUN concept n'est reconnu (seulement des termes inconnus).
+	recallIntroUnknown = "Information issue de TA mémoire, ajoutée automatiquement. L'utilisateur ne l'a pas écrite et ne la voit pas : ne la lui attribue jamais."
+
+	// Concepts à distance 1 des concepts reconnus : leurs notes et quelques
+	// relations sont rappelées aussi (une consigne portée par un voisin —
+	// ex. les règles d'un outil lié au projet cité — n'est sinon jamais
+	// vue, le message ne citant pas ce voisin).
+	maxRecallNeighbors         = 8
+	maxRecallNeighborNotes     = 3
+	maxRecallNeighborRelations = 3
+
+	// Distance 2 : notes seules (ni description ni relations), pour que la
+	// consigne d'un outil lié à un voisin (projet → GitLab → glab) remonte.
+	maxRecallFar      = 4
+	maxRecallFarNotes = 2
+	maxRecallInput    = 4000 // runes du message analysées
 )
 
 // Annotate retourne text suivi, si l'ontologie connaît des concepts cités
@@ -153,8 +172,15 @@ func (s *Store) recall(ctx context.Context, text string) (string, []string, erro
 		rows = append(rows, conceptRow{id: st.ColumnInt64(0), name: st.ColumnText(1), toks: toks, degree: int(st.ColumnInt64(2))})
 		return nil
 	})
-	if err != nil || len(rows) == 0 {
+	if err != nil {
 		return "", nil, err
+	}
+	unknown := unknownTerms(text, rows)
+	if len(rows) == 0 {
+		if len(unknown) == 0 {
+			return "", nil, nil
+		}
+		return fmt.Sprintf("%s\n%s\n%s\n%s", RecallStart, recallIntroUnknown, unknownLines(unknown), RecallEnd), nil, nil
 	}
 
 	// Les noms les plus longs (donc les plus précis), puis les plus
@@ -185,6 +211,12 @@ func (s *Store) recall(ctx context.Context, text string) (string, []string, erro
 
 	cache := map[int64]nodeInfo{}
 	var names, body []string
+	pickedIDs := map[int64]bool{}
+	for _, r := range picked {
+		pickedIDs[r.id] = true
+	}
+	var neighborIDs []int64 // ordre d'apparition, sans doublon
+	seenNeighbor := map[int64]bool{}
 	for _, r := range picked {
 		info, err := s.node(ctx, cache, r.id)
 		if err != nil {
@@ -210,6 +242,16 @@ func (s *Store) recall(ctx context.Context, text string) (string, []string, erro
 			}
 		}
 		edges = live
+		for _, e := range edges {
+			other := e.target
+			if e.target == r.id {
+				other = e.source
+			}
+			if !pickedIDs[other] && !seenNeighbor[other] {
+				seenNeighbor[other] = true
+				neighborIDs = append(neighborIDs, other)
+			}
+		}
 		for i, e := range edges {
 			if i == maxRecallRelations {
 				line += fmt.Sprintf("\n    (+%d autres liens)", len(edges)-i)
@@ -228,11 +270,70 @@ func (s *Store) recall(ctx context.Context, text string) (string, []string, erro
 		body = append(body, line)
 	}
 
+	neighbors, err := s.neighborLines(ctx, cache, neighborIDs, pickedIDs)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(neighbors) > 0 {
+		body = append(body, "Concepts liés (à distance 1) :")
+		body = append(body, neighbors...)
+	}
+
+	far, err := s.farNoteLines(ctx, cache, neighborIDs, pickedIDs, seenNeighbor)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(far) > 0 {
+		body = append(body, "Notes de concepts à distance 2 :")
+		body = append(body, far...)
+	}
+
 	content := strings.Join(body, "\n")
 	if r := []rune(content); len(r) > maxRecallChars {
 		content = string(r[:maxRecallChars]) + "\n[... tronqué ...]"
 	}
+	if len(unknown) > 0 {
+		content += "\n" + unknownLines(unknown)
+	}
 	return fmt.Sprintf("%s\n%s\n%s\n%s", RecallStart, fmt.Sprintf(recallIntro, strings.Join(names, ", ")), content, RecallEnd), names, nil
+}
+
+// unknownLines : ligne d'information + consigne pour les termes absents.
+func unknownLines(terms []string) string {
+	return "Termes détectés absents de la mémoire : " + strings.Join(terms, ", ") + ".\n" + unknownHint
+}
+
+// unknownTerms : entités plausibles du message (passages entre guillemets,
+// noms propres, sigles, identifiants techniques — jamais les mots communs ni
+// les mots vides) que la mémoire ne connaît pas : aucun concept reconnu
+// (rows) ne les contient, et ils ne contiennent aucun d'eux. Au plus
+// maxUnknownTerms, dans l'ordre d'apparition.
+func unknownTerms(text string, rows []conceptRow) []string {
+	var out []string
+	for _, t := range heuristicTerms(text, false) {
+		toks := nameTokens(t)
+		if len(toks) == 0 {
+			continue
+		}
+		if len(toks) == 1 && (stopwords[toks[0]] || len([]rune(toks[0])) < 2 || isNumber(toks[0])) {
+			continue
+		}
+		known := false
+		for _, r := range rows {
+			if containsSeq(r.toks, toks) || containsSeq(toks, r.toks) {
+				known = true
+				break
+			}
+		}
+		if known {
+			continue
+		}
+		out = append(out, t)
+		if len(out) == maxUnknownTerms {
+			break
+		}
+	}
+	return out
 }
 
 func hasKeyToken(toks []string, key map[string]bool) bool {
@@ -509,3 +610,115 @@ var stopwords = func() map[string]bool {
 
 // normTok normalise un mot isolé comme nameTokens (casse, accents, pluriel).
 func normTok(w string) string { return strings.Join(nameTokens(w), " ") }
+
+// neighborLines décrit les voisins directs des concepts reconnus : ceux qui
+// portent des notes d'abord, puis ceux qui ont d'autres relations, au plus
+// maxRecallNeighbors. Chaque voisin donne ses notes actives et quelques-unes
+// de ses relations (hors liens vers les concepts déjà reconnus, montrés plus
+// haut). Un voisin sans note ni relation à montrer est omis : son nom figure
+// déjà dans les relations du concept reconnu.
+func (s *Store) neighborLines(ctx context.Context, cache map[int64]nodeInfo, ids []int64, picked map[int64]bool) ([]string, error) {
+	type entry struct {
+		lines []string
+		notes int
+	}
+	var entries []entry
+	for _, id := range ids {
+		info, err := s.node(ctx, cache, id)
+		if err != nil {
+			return nil, err
+		}
+		noteLines := formatActiveNotes(info.notes, "      ", maxRecallNeighborNotes)
+		edges, err := s.edgesOf(ctx, id, "")
+		if err != nil {
+			return nil, err
+		}
+		var rel []string
+		more := 0
+		for _, e := range edges {
+			if e.confidence <= 0 {
+				continue
+			}
+			other, arrow := e.target, fmt.Sprintf("--%s-->", e.typ)
+			if e.target == id {
+				other, arrow = e.source, fmt.Sprintf("<--%s--", e.typ)
+			}
+			if picked[other] {
+				continue
+			}
+			if len(rel) == maxRecallNeighborRelations {
+				more++
+				continue
+			}
+			oi, err := s.node(ctx, cache, other)
+			if err != nil {
+				return nil, err
+			}
+			rel = append(rel, fmt.Sprintf("      %s %s%s", arrow, oi.title(), confidenceSuffix(e.confidence)))
+		}
+		if len(noteLines) == 0 && len(rel) == 0 {
+			continue
+		}
+		head := "  - " + info.title()
+		if info.desc != "" {
+			head += " — " + info.desc
+		}
+		lines := append([]string{head}, noteLines...)
+		lines = append(lines, rel...)
+		if more > 0 {
+			lines = append(lines, fmt.Sprintf("      (+%d autres liens)", more))
+		}
+		entries = append(entries, entry{lines: lines, notes: len(noteLines)})
+	}
+	sort.SliceStable(entries, func(i, j int) bool { return (entries[i].notes > 0) && (entries[j].notes == 0) })
+	if len(entries) > maxRecallNeighbors {
+		entries = entries[:maxRecallNeighbors]
+	}
+	var out []string
+	for _, e := range entries {
+		out = append(out, e.lines...)
+	}
+	return out, nil
+}
+
+// farNoteLines : notes actives des concepts à distance 2 (voisins des
+// voisins), au plus maxRecallFar concepts, hors concepts reconnus et voisins
+// directs (déjà traités par neighborLines). Seules les notes sont rappelées.
+func (s *Store) farNoteLines(ctx context.Context, cache map[int64]nodeInfo, neighbors []int64, picked, near map[int64]bool) ([]string, error) {
+	seen := map[int64]bool{}
+	var out []string
+	count := 0
+	for _, n := range neighbors {
+		edges, err := s.edgesOf(ctx, n, "")
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range edges {
+			if e.confidence <= 0 {
+				continue
+			}
+			id := e.target
+			if e.target == n {
+				id = e.source
+			}
+			if picked[id] || near[id] || seen[id] {
+				continue
+			}
+			seen[id] = true
+			info, err := s.node(ctx, cache, id)
+			if err != nil {
+				return nil, err
+			}
+			lines := formatActiveNotes(info.notes, "      ", maxRecallFarNotes)
+			if len(lines) == 0 {
+				continue
+			}
+			out = append(out, "  - "+info.title())
+			out = append(out, lines...)
+			if count++; count == maxRecallFar {
+				return out, nil
+			}
+		}
+	}
+	return out, nil
+}

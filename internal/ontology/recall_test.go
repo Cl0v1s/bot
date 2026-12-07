@@ -199,3 +199,104 @@ func TestCleanKeepsOrphanWithNotes(t *testing.T) {
 		t.Errorf("orphelins = %v, attendu seulement [Seul]", rep.Orphans)
 	}
 }
+
+func TestRecallIncludesNeighborNotesAndRelations(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	if _, err := s.Apply(ctx, Extraction{
+		Entities: []Entity{
+			{Name: "Goodmed", Type: "projet"},
+			{Name: "GitLab", Type: "outil"},
+			{Name: "Runner", Type: "outil"},
+			{Name: "Sans Note", Type: "outil"},
+		},
+		Relations: []Relation{
+			{Source: "Goodmed", Relation: "héberge sur", Target: "GitLab"},
+			{Source: "Goodmed", Relation: "utilise", Target: "Sans Note"},
+			{Source: "GitLab", Relation: "utilise", Target: "Runner"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AddNote(ctx, "GitLab", "toujours lancer glab avec as_real_user", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	out := s.Annotate(ctx, "Que sais-tu sur Goodmed ?")
+	for _, want := range []string{"Concepts liés", "toujours lancer glab avec as_real_user", "Runner"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("rappel sans %q :\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "  - Sans Note") {
+		t.Errorf("voisin sans note ni relation détaillé :\n%s", out)
+	}
+	// Un voisin n'est pas retenu comme concept cité.
+	if _, names := s.AnnotateNames(ctx, "Que sais-tu sur Goodmed ?"); len(names) != 1 {
+		t.Errorf("concepts cités = %v", names)
+	}
+}
+
+func TestRecallIncludesDistanceTwoNotes(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	if _, err := s.Apply(ctx, Extraction{
+		Entities: []Entity{{Name: "Goodmed", Type: "projet"}, {Name: "GitLab", Type: "outil"}, {Name: "Glab", Type: "outil"}},
+		Relations: []Relation{
+			{Source: "Goodmed", Relation: "héberge sur", Target: "GitLab"},
+			{Source: "Glab", Relation: "est un client de", Target: "GitLab"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AddNote(ctx, "Glab", "lancer avec as_real_user", nil); err != nil {
+		t.Fatal(err)
+	}
+	out := s.Annotate(ctx, "Que sais-tu sur Goodmed ?")
+	if !strings.Contains(out, "à distance 2") || !strings.Contains(out, "lancer avec as_real_user") {
+		t.Errorf("note à distance 2 absente :\n%s", out)
+	}
+}
+
+func TestRecallFlagsUnknownTerms(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	if _, err := s.Apply(ctx, sample()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Concept connu + terme inconnu : le premier est rappelé, le second signalé.
+	msg := "Compare Synapse et Kubernetes pour la CVE-2026-1234 stp"
+	out := s.Annotate(ctx, msg)
+	if !strings.Contains(out, "Termes détectés absents de la mémoire :") || !strings.Contains(out, "Kubernetes") || !strings.Contains(out, "moteur de recherche") {
+		t.Errorf("termes inconnus non signalés :\n%s", out)
+	}
+	line := out[strings.Index(out, "Termes détectés"):]
+	line = line[:strings.Index(line, "\n")]
+	if strings.Contains(line, "Synapse") {
+		t.Errorf("concept connu signalé comme inconnu : %q", line)
+	}
+	if got := StripRecall(out); got != msg {
+		t.Errorf("StripRecall = %q", got)
+	}
+
+	// Aucun concept connu mais un nom propre : bloc réduit à l'information.
+	out = s.Annotate(ctx, "Parle-moi de Kubernetes")
+	if !strings.Contains(out, "Kubernetes") || !strings.Contains(out, RecallStart) || strings.Contains(out, "Concepts liés") {
+		t.Errorf("bloc sans concept :\n%s", out)
+	}
+	if _, names := s.AnnotateNames(ctx, "Parle-moi de Kubernetes"); len(names) != 0 {
+		t.Errorf("concepts = %v", names)
+	}
+
+	// Mots communs, début de phrase, mots vides : jamais signalés.
+	if got := s.Annotate(ctx, "Quelle heure est-il maintenant ?"); got != "Quelle heure est-il maintenant ?" {
+		t.Errorf("mots communs signalés :\n%s", got)
+	}
+
+	// Plafond.
+	out = s.Annotate(ctx, "Compare Alpha1 Bravo2 Charlie3 Delta4 Echo5")
+	if n := strings.Count(out[strings.Index(out, "Termes détectés"):strings.Index(out, "Termes détectés")+120], ","); n > maxUnknownTerms-1 {
+		t.Errorf("plus de %d termes :\n%s", maxUnknownTerms, out)
+	}
+}
