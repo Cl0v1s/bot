@@ -112,6 +112,7 @@ func main() {
 	client.HTTPClient.Timeout = cfg.LLMTimeout
 	client.ContextTokens = cfg.ContextMaxTokens
 	client.Parallel = cfg.LLMParallel
+	client.CacheRAM = cfg.LLMCacheRAM
 	client.DisableVision = cfg.LLMDisableVision
 	client.MaxTokens = cfg.LLMMaxTokens
 	client.EnableThinking = cfg.LLMEnableThinking

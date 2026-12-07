@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -317,5 +318,31 @@ func TestThinkSplitterOrphanClose(t *testing.T) {
 	n.feed("<think>a</think>b", r, c)
 	if n.hasOrphan || reason.String() != "a" || content.String() != "b" {
 		t.Fatalf("cas normal altéré: %q / %q", reason.String(), content.String())
+	}
+}
+
+func TestLoadModelCacheRAM(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL+"/v1", "", "org/model")
+	if err := c.tryLoadModel(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(body, "cache_ram") {
+		t.Errorf("cache_ram transmis alors que nil : %s", body)
+	}
+	zero := 0
+	c.CacheRAM = &zero
+	if err := c.tryLoadModel(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, `"cache_ram":0`) {
+		t.Errorf("cache_ram:0 absent : %s", body)
 	}
 }

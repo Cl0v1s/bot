@@ -62,6 +62,8 @@ Les réponses du modèle sont **streamées** en mode chat, y compris quand des o
 
 `LLM_PARALLEL` (1 par défaut ; 0 = ne rien transmettre) : nombre de slots parallèles demandés au serveur quand le bot recharge automatiquement le modèle (`n_parallel` de `/load`, Unsloth Studio). Le réglage de l'interface d'Unsloth n'est pas conservé d'un chargement à l'autre : sans ce paramètre, le serveur recharge avec son défaut (4 slots partageant le contexte).
 
+`LLM_CACHE_RAM` (vide par défaut = ne rien transmettre) : mémoire en MiB que llama-server peut consacrer au cache de prompt évincé des slots (`--cache-ram`, champ `cache_ram` de `/load`). `0` désactive ce cache, `-1` lève la limite ; vide = défaut de llama.cpp (8192). Comme `LLM_PARALLEL`, n'est appliqué qu'au rechargement automatique du modèle par le bot.
+
 L'extraction de l'ontologie plafonne sa propre génération à 8192 tokens, quelle que soit `LLM_MAX_TOKENS` (la sortie attendue est un petit JSON).
 
 ## Gestion du contexte

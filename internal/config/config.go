@@ -41,6 +41,10 @@ type Config struct {
 	// rechargement automatique du modèle (voir llm.Client.Parallel). 0 = non
 	// transmis (défaut du serveur).
 	LLMParallel int
+	// LLMCacheRAM : LLM_CACHE_RAM, mémoire (MiB) du cache de prompt de
+	// llama-server (voir llm.Client.CacheRAM). nil = non transmis ; 0 =
+	// cache désactivé ; -1 = illimité.
+	LLMCacheRAM *int
 	// LLMDisableVision : demande de charger le modèle sans projecteur vision
 	// (voir llm.Client.DisableVision).
 	LLMDisableVision bool
@@ -412,6 +416,13 @@ func Load() Config {
 		llmParallel = 1
 	}
 
+	var llmCacheRAM *int
+	if v := strings.TrimSpace(os.Getenv("LLM_CACHE_RAM")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= -1 {
+			llmCacheRAM = &n
+		}
+	}
+
 	llmMaxRetries, err := strconv.Atoi(getenv("LLM_MAX_RETRIES", "5"))
 	if err != nil || llmMaxRetries < 0 {
 		llmMaxRetries = 5
@@ -540,6 +551,7 @@ func Load() Config {
 		LLMMaxTokens:     llmMaxTokens,
 		LLMMaxRetries:    llmMaxRetries,
 		LLMParallel:      llmParallel,
+		LLMCacheRAM:      llmCacheRAM,
 		LLMDisableVision: getenvBool("LLM_DISABLE_VISION", true),
 		LLMEnableThinking: func() *bool {
 			if os.Getenv("LLM_ENABLE_THINKING") == "" {
