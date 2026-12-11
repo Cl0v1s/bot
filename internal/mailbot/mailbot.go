@@ -21,6 +21,7 @@ import (
 	"bot/internal/ontology"
 	"bot/internal/smtpclient"
 	"bot/internal/tools"
+	"bot/internal/world"
 )
 
 type Options struct {
@@ -59,6 +60,14 @@ type Options struct {
 	// Vit en mémoire du process : perdu au redémarrage, pas persisté sur
 	// disque, comme le reste de l'état du mode mail (et du mode chat).
 	Conversations map[string]*convo.Conversation
+
+	// World : active le monde du harnais (voir internal/world). Un monde par
+	// fil de discussion (même clé que Conversations : expéditeur + sujet
+	// normalisé), qui vit et meurt avec la conversation : une réponse dans un
+	// fil retrouve les appels d'outils déjà réalisés, un autre sujet repart
+	// d'un monde vierge. Worlds est initialisé par Run.
+	World  bool
+	Worlds map[string]*world.World
 
 	// Distiller : si non nil, alimente le graphe de connaissances (voir
 	// internal/ontology) avec les échanges des fils qui ont reçu une réponse
@@ -217,12 +226,30 @@ func (o Options) getOrCreateConversation(senderAddr, subject string) *convo.Conv
 	conv.MaskAt, conv.KeepToolResults = o.ContextMaskAt, o.ContextKeepToolRes
 	if !o.Tools.Empty() {
 		agent.AppendToolUsagePrompt(conv)
+		if o.World {
+			agent.AppendWorldPrompt(conv)
+		}
 		if o.Tools.Has(tools.QueryOntologyToolName) {
 			agent.AppendOntologyPrompt(conv)
 		}
 	}
 	o.Conversations[key] = conv
 	return conv
+}
+
+// worldFor retourne le monde du fil (créé à la demande), ou nil si le monde
+// est désactivé ou s'il n'y a pas d'outils.
+func (o Options) worldFor(senderAddr, subject string) *world.World {
+	if !o.World || o.Tools.Empty() {
+		return nil
+	}
+	key := threadKey(senderAddr, subject)
+	if w, ok := o.Worlds[key]; ok {
+		return w
+	}
+	w := world.New()
+	o.Worlds[key] = w
+	return w
 }
 
 // Run boucle indéfiniment (jusqu'à annulation du contexte) en interrogeant
@@ -235,6 +262,9 @@ func Run(ctx context.Context, client *llm.Client, opts Options) error {
 
 	if opts.Conversations == nil {
 		opts.Conversations = make(map[string]*convo.Conversation)
+	}
+	if opts.Worlds == nil {
+		opts.Worlds = make(map[string]*world.World)
 	}
 	opts.distilled = make(map[string]*llm.Message)
 	opts.pendingDistill = make(map[string]bool)
@@ -451,9 +481,15 @@ func handleMessage(ctx context.Context, client *llm.Client, ic *imapclient.Clien
 	if !opts.Tools.Empty() {
 		// Les appels d'outils et leurs résultats sont journalisés à part,
 		// nettement séparés du texte de la réponse envoyée par mail.
-		reply, _, err = agent.Run(ctx, client, conv, opts.Tools, opts.AgentMaxSteps, opts.AgentMaxConsecutiveShellFailures, false, func(e agent.Event) {
+		runCtx := ctx
+		if w := opts.worldFor(senderAddr, parsed.Subject); w != nil {
+			runCtx = world.WithWorld(ctx, w)
+		}
+		reply, _, err = agent.Run(runCtx, client, conv, opts.Tools, opts.AgentMaxSteps, opts.AgentMaxConsecutiveShellFailures, false, func(e agent.Event) {
 			accesses.handle(e)
-			log.Print(strings.TrimRight(e.Format(), "\n"))
+			if e.Kind != agent.EventPhase {
+				log.Print(strings.TrimRight(e.Format(), "\n"))
+			}
 		})
 		if err != nil {
 			conv.Messages = saved
@@ -577,6 +613,7 @@ func (o Options) handleLLMFailure(ctx context.Context, ic *imapclient.Client, se
 	}
 	delete(o.Failures, key)
 	delete(o.Conversations, threadKey(senderAddr, parsed.Subject))
+	delete(o.Worlds, threadKey(senderAddr, parsed.Subject))
 	log.Printf("mailbot: abandon du message #%d après %d échecs (%v) — réponse d'échec envoyée, conversation du fil réinitialisée", seq, maxLLMFailures, cause)
 	logBlock(fmt.Sprintf("réponse mail (échec) › à %s", senderAddr), failureReply)
 	return o.sendReply(ic, seq, parsed, senderAddr, failureReply)

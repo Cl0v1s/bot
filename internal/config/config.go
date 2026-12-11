@@ -168,6 +168,11 @@ type Config struct {
 	// internal/ontology) : tool query_ontology, et en mode chat extraction
 	// automatique des concepts après OntologyIdle sans message utilisateur.
 	OntologyEnabled bool
+	// WorldEnabled : active le monde du harnais (voir internal/world) : les
+	// appels d'outils et leurs résultats sont consignés comme faits Prolog ;
+	// un appel identique à un appel déjà réalisé (et non périmé) n'est pas
+	// ré-exécuté, le modèle en reçoit l'explication.
+	WorldEnabled bool
 	// OntologyIdle : durée d'inactivité de l'utilisateur déclenchant
 	// l'extraction. 0 = pas d'extraction automatique (la base reste
 	// interrogeable).
@@ -612,6 +617,7 @@ func Load() Config {
 		WorkspaceDir: getenv("WORKSPACE_DIR", defaultWorkspaceDir()),
 
 		OntologyEnabled: getenvBool("ONTOLOGY_ENABLED", true),
+		WorldEnabled:    getenvBool("WORLD_ENABLED", true),
 		OntologyIdle:    ontologyIdle,
 		CompactIdle:     compactIdle,
 

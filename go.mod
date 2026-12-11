@@ -4,9 +4,11 @@ go 1.27.0
 
 require (
 	github.com/emersion/go-msgauth v0.7.0
+	github.com/ichiban/prolog v1.2.2
 	github.com/justintout/go-sqlite-graph v0.0.0-20260914141701-65ce6cae4a93
 	github.com/knights-analytics/hugot v0.8.5
 	github.com/yuin/goldmark v1.7.8
+	golang.org/x/text v0.43.0
 	zombiezen.com/go/sqlite v1.4.2
 )
 
@@ -34,7 +36,6 @@ require (
 	golang.org/x/image v0.47.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 	modernc.org/libc v1.65.7 // indirect

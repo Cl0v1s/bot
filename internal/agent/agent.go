@@ -15,6 +15,7 @@ import (
 	"bot/internal/convo"
 	"bot/internal/llm"
 	"bot/internal/tools"
+	"bot/internal/world"
 )
 
 const defaultMaxSteps = 8
@@ -98,6 +99,15 @@ func AppendOntologyPrompt(conv *convo.Conversation) {
 	conv.SystemPrompt = strings.TrimSpace(conv.SystemPrompt + "\n\n" + OntologyPrompt)
 }
 
+// WorldPrompt prévient le modèle que le harnais retient ses appels d'outils.
+const WorldPrompt = `Le harnais retient chaque appel d'outil (arguments, résultat ou erreur). Rappeler un outil avec exactement les mêmes arguments qu'un appel déjà réalisé ne le ré-exécute pas tant que rien de ce qu'il touche n'a changé : tu reçois le résultat conservé (ou l'erreur d'origine), avec le numéro de l'appel. Réutilise ce résultat au lieu de redemander ; après une modification (fichier édité, accès accordé, commande lancée), un nouvel appel est exécuté normalement. Quand l'utilisateur te demande pourquoi tu as eu du mal, ce que tu as essayé, ou quand tu rencontres un blocage ou un résultat incohérent, interroge ce journal avec query_world avant de répondre, et appuie ton explication sur ce qu'il montre. Ce sont des requêtes Prolog que tu écris : lis d'abord view=schema pour connaître les faits et prédicats (ne devine pas leur arité). Dès que deux appels d'affilée échouent ou sont refusés comme répétés, fais de même (ex. unresolved(Id), error(Id, T, R).) avant de réessayer, plutôt que de retenter à l'aveugle ; si tu soupçonnes un résultat conservé périmé, invalidate_calls le périme.`
+
+// AppendWorldPrompt ajoute WorldPrompt au system prompt de conv. À appeler
+// une fois, quand le monde est activé.
+func AppendWorldPrompt(conv *convo.Conversation) {
+	conv.SystemPrompt = strings.TrimSpace(conv.SystemPrompt + "\n\n" + WorldPrompt)
+}
+
 // ReflectionPrompt pousse le modèle à décomposer une demande non triviale en
 // sous-questions et à chercher activement à les vérifier (via un outil s'il
 // y en a un de pertinent, sinon par un raisonnement explicite) avant de
@@ -169,6 +179,12 @@ const (
 	// fragment.
 	EventContentDelta
 	EventReasoningDelta
+	// EventVerify : constat de la vérification de fin de tour (Result), à
+	// montrer à l'utilisateur — voir verifyTurn.
+	EventVerify
+	// EventPhase : l'agent change d'activité (Result : "verifying"...), pour
+	// l'animation d'attente de l'interface. Rien à journaliser ni à afficher.
+	EventPhase
 )
 
 type Event struct {
@@ -187,6 +203,8 @@ type Event struct {
 func (e Event) Format() string {
 	var b strings.Builder
 	switch e.Kind {
+	case EventVerify:
+		fmt.Fprintf(&b, "\n[vérification de fin de tour : %s]\n", e.Result)
 	case EventWarning:
 		fmt.Fprintf(&b, "\n[avertissement: %s]\n", e.Result)
 	case EventReasoning:
@@ -343,6 +361,13 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 	}
 
 	var lastUsage llm.Usage
+	// Preuve de travail : appels du tour = ceux consignés après ce repère.
+	proofWorld := world.From(ctx)
+	proofSince := 0
+	if proofWorld != nil {
+		proofSince = proofWorld.Mark()
+	}
+	verifyResumes := 0
 	// compactionFailed : dès qu'une tentative échoue dans cet appel à Run,
 	// on arrête d'en retenter à chaque étape suivante (même avertissement,
 	// même échec probable — pas la peine de payer un appel LLM par étape
@@ -467,6 +492,32 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 		}
 
 		if len(msg.ToolCalls) == 0 {
+			// Vérification de fin de tour, hors discussion (comme la
+			// compaction) : un appel LLM à part, sur un contexte réduit, juge
+			// la réponse d'après le journal des appels. Au plus une reprise
+			// par appel à Run ; ensuite, un problème restant est seulement
+			// signalé à l'utilisateur.
+			if proofWorld != nil && onEvent != nil && ctx.Err() == nil && !unusableTruncation && strings.TrimSpace(msg.Content) != "" {
+				onEvent(Event{Kind: EventPhase, Result: "verifying"})
+				vctx, endVerify, armed := ctx, func() {}, true
+				if vc, _ := ctx.Value(verifyCancellerKey{}).(*VerifyCanceller); vc != nil {
+					vctx, endVerify, armed = func() (context.Context, context.CancelFunc, bool) { return vc.arm(ctx) }()
+				}
+				problems := ""
+				if armed {
+					problems = verifyTurn(vctx, client, lastUserMessage(conv.Full()), msg.Content, proofWorld, proofSince)
+					endVerify()
+				}
+				if problems != "" {
+					if verifyResumes < maxVerifyResumes && step+1 < maxSteps {
+						verifyResumes++
+						onEvent(Event{Kind: EventVerify, Result: "problème détecté, reprise du travail :\n" + problems})
+						conv.AddUser(fmt.Sprintf(verifyResumeMessage, problems))
+						continue
+					}
+					onEvent(Event{Kind: EventVerify, Result: "problème restant :\n" + problems})
+				}
+			}
 			return msg.Content, usage, nil
 		}
 

@@ -12,6 +12,8 @@ import (
 	"bot/internal/convo"
 	"bot/internal/llm"
 	"bot/internal/ontology"
+	"bot/internal/tools"
+	"bot/internal/world"
 )
 
 func TestNormalizeSubjectStripsReplyAndForwardPrefixes(t *testing.T) {
@@ -158,5 +160,35 @@ func TestDistillPendingFeedsOntology(t *testing.T) {
 	opts.distillPending(context.Background())
 	if calls != 1 {
 		t.Fatalf("appels LLM = %d après un fil sans nouveau message", calls)
+	}
+}
+
+// Un monde par fil de discussion (même clé que la conversation) : une réponse
+// ("Re:") retrouve le monde du fil, un autre sujet ou un autre expéditeur en a
+// un autre ; monde désactivé ou sans outils : nil.
+func TestWorldForUnMondeParFil(t *testing.T) {
+	opts := Options{
+		World:  true,
+		Worlds: make(map[string]*world.World),
+		Tools:  tools.NewRegistry(&tools.MathTool{}),
+	}
+	first := opts.worldFor("alice@example.com", "Budget")
+	if first == nil {
+		t.Fatal("monde attendu")
+	}
+	if got := opts.worldFor("alice@example.com", "Re: Budget"); got != first {
+		t.Error("la réponse dans le fil doit reprendre le même monde")
+	}
+	if got := opts.worldFor("alice@example.com", "Autre sujet"); got == first {
+		t.Error("un autre sujet doit avoir son monde")
+	}
+	if got := opts.worldFor("bob@example.com", "Budget"); got == first {
+		t.Error("un autre expéditeur doit avoir son monde")
+	}
+	if (Options{Tools: opts.Tools, Worlds: opts.Worlds}).worldFor("alice@example.com", "Budget") != nil {
+		t.Error("monde désactivé : nil attendu")
+	}
+	if (Options{World: true, Worlds: opts.Worlds}).worldFor("alice@example.com", "Budget") != nil {
+		t.Error("sans outils : nil attendu")
 	}
 }

@@ -435,3 +435,33 @@ func TestAppendToolUsagePromptIncludesCompletionCheck(t *testing.T) {
 		t.Error("CompletionCheckPrompt absent du system prompt")
 	}
 }
+
+func TestParseVerdict(t *testing.T) {
+	v, err := parseVerdict("```json\n{\"unfulfilled_action\":\"edit the file\",\"claims\":[{\"kind\":\"file_modified\",\"path\":\"/a\"}]}\n```")
+	if err != nil || v.UnfulfilledAction != "edit the file" || len(v.worldClaims()) != 1 {
+		t.Fatalf("verdict=%+v err=%v", v, err)
+	}
+	if _, err := parseVerdict("rien"); err == nil {
+		t.Error("texte sans JSON : erreur attendue")
+	}
+}
+
+func TestVerifyCanceller(t *testing.T) {
+	// Annulée avant le démarrage : la vérification est sautée.
+	v := &VerifyCanceller{}
+	v.Cancel()
+	if _, _, ok := v.arm(context.Background()); ok {
+		t.Error("annulée d'avance : arm doit refuser")
+	}
+	// Annulée en cours : le contexte de la vérification est annulé.
+	v = &VerifyCanceller{}
+	vctx, end, ok := v.arm(context.Background())
+	if !ok {
+		t.Fatal("arm refusé à tort")
+	}
+	defer end()
+	v.Cancel()
+	if vctx.Err() == nil {
+		t.Error("Cancel doit annuler le contexte de la vérification")
+	}
+}

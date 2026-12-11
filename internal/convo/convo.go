@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"bot/internal/llm"
 )
@@ -37,6 +38,41 @@ type Conversation struct {
 	// de la dernière compaction (voir Compact), pour que l'appelant puisse
 	// le signaler. 0 = aucun.
 	LastCompactionDropped int
+
+	// DateLine : ligne de date présente dans SystemPrompt (voir
+	// agent.DatePrompt), remplaçable par RefreshDate. LastActivity : instant
+	// du dernier message ajouté, pour détecter une longue pause.
+	DateLine string
+
+	// ToolsTokens : coût estimé des définitions d'outils envoyées avec chaque
+	// requête (hors messages). Le compte réel de l'API les inclut ; sans ce
+	// terme, l'estimation heuristique (avant le premier échange, ou après une
+	// compaction) les ignore et le contexte semble sauter d'un coup à la
+	// première réponse.
+	ToolsTokens  int
+	LastActivity time.Time
+}
+
+// DateIdleThreshold : pause minimale sans message avant qu'un changement de
+// date ne soit pris en compte (modifier le prompt système invalide le cache
+// du serveur : on ne le fait qu'en même temps qu'une compaction, après une
+// pause, jamais au milieu d'un échange actif).
+const DateIdleThreshold = time.Hour
+
+// DateStale indique si la date a changé (newLine != DateLine) ET qu'aucun
+// message n'a été posté depuis DateIdleThreshold.
+func (c *Conversation) DateStale(now time.Time, newLine string) bool {
+	return c.DateLine != "" && newLine != c.DateLine &&
+		!c.LastActivity.IsZero() && now.Sub(c.LastActivity) >= DateIdleThreshold
+}
+
+// RefreshDate remplace la ligne de date du prompt système par newLine.
+func (c *Conversation) RefreshDate(newLine string) {
+	if c.DateLine == "" || newLine == "" {
+		return
+	}
+	c.SystemPrompt = strings.Replace(c.SystemPrompt, c.DateLine, newLine, 1)
+	c.DateLine = newLine
 }
 
 func New(systemPrompt string, maxContextTokens int, compactAt float64, keepLast int) *Conversation {
@@ -47,11 +83,13 @@ func New(systemPrompt string, maxContextTokens int, compactAt float64, keepLast 
 		KeepLast:         keepLast,
 		MaskAt:           DefaultMaskAt,
 		KeepToolResults:  DefaultKeepToolResults,
+		LastActivity:     time.Now(),
 	}
 }
 
 func (c *Conversation) AddUser(content string) {
 	c.Messages = append(c.Messages, llm.Message{Role: "user", Content: content})
+	c.LastActivity = time.Now()
 }
 
 // AppendToLastUser ajoute text à la fin du contenu du dernier message, s'il
@@ -166,7 +204,7 @@ func (c *Conversation) EstimateTokens() int {
 		return total
 	}
 
-	total := 0
+	total := c.ToolsTokens
 	if c.SystemPrompt != "" {
 		total += estimateTokens(c.SystemPrompt)
 	}
@@ -569,13 +607,14 @@ func truncateForLog(s string, n int) string {
 
 // ContextBreakdown : estimation heuristique des tokens par catégorie.
 type ContextBreakdown struct {
-	System, User, Assistant, ToolCalls, ToolResults, Summaries int
+	System, ToolDefs, User, Assistant, ToolCalls, ToolResults, Summaries int
 }
 
 // Breakdown ventile le contexte courant par catégorie (heuristique ~4
 // car./token, indépendante de l'usage réel de l'API).
 func (c *Conversation) Breakdown() ContextBreakdown {
 	var b ContextBreakdown
+	b.ToolDefs = c.ToolsTokens
 	if c.SystemPrompt != "" {
 		b.System = estimateTokens(c.SystemPrompt)
 	}

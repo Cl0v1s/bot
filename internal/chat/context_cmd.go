@@ -24,6 +24,7 @@ func runContextCommand(out io.Writer, conv *convo.Conversation) {
 		n    int
 	}{
 		{"prompt système", b.System},
+		{"définitions d'outils", b.ToolDefs},
 		{"messages utilisateur", b.User},
 		{"réponses assistant", b.Assistant},
 		{"appels d'outils", b.ToolCalls},

@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"bot/internal/llm"
+	"bot/internal/world"
 )
 
 // Tool est un outil exécutable localement et exposable au LLM.
@@ -96,6 +97,9 @@ func (r *Registry) Call(ctx context.Context, name, argsJSON string) (result stri
 	t, ok := r.tools[name]
 	if !ok {
 		return "", fmt.Errorf("outil %q inconnu", name)
+	}
+	if w := world.From(ctx); w != nil {
+		return callWithWorld(ctx, w, t, name, argsJSON)
 	}
 	return t.Call(ctx, argsJSON)
 }

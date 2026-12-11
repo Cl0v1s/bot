@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"bot/internal/llm"
 )
@@ -522,5 +523,26 @@ func TestIsContextOverflowNotTooGeneric(t *testing.T) {
 		if !IsContextOverflow(errors.New(m)) {
 			t.Errorf("%q doit être reconnu", m)
 		}
+	}
+}
+
+func TestDateStaleAndRefresh(t *testing.T) {
+	c := New("base\n\nDate actuelle : A.\n\nfin", 1000, 0.9, 2)
+	c.DateLine = "Date actuelle : A."
+	now := time.Now()
+	c.LastActivity = now.Add(-30 * time.Minute)
+	if c.DateStale(now, "Date actuelle : B.") {
+		t.Fatal("pause < 1h : pas de rafraîchissement")
+	}
+	c.LastActivity = now.Add(-2 * time.Hour)
+	if c.DateStale(now, "Date actuelle : A.") {
+		t.Fatal("même date : rien à faire")
+	}
+	if !c.DateStale(now, "Date actuelle : B.") {
+		t.Fatal("date changée après 1h : attendu true")
+	}
+	c.RefreshDate("Date actuelle : B.")
+	if c.SystemPrompt != "base\n\nDate actuelle : B.\n\nfin" || c.DateLine != "Date actuelle : B." {
+		t.Fatalf("prompt non mis à jour : %q", c.SystemPrompt)
 	}
 }

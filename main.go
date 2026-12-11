@@ -105,7 +105,8 @@ func main() {
 	// effectivement proposés) : voir agent.ReflectionPrompt/WorkspacePrompt.
 	systemPrompt += "\n\n" + agent.ReflectionPrompt
 	systemPrompt += "\n\n" + agent.TypoPrompt
-	systemPrompt += "\n\n" + agent.DatePrompt(time.Now())
+	dateLine := agent.DatePrompt(time.Now())
+	systemPrompt += "\n\n" + dateLine
 	systemPrompt += "\n\n" + agent.WorkspacePrompt(cfg.WorkspaceDir, cfg.SkillsDir(), cfg.ScratchpadDir())
 
 	client := llm.New(cfg.LLMBaseURL, cfg.LLMAPIKey, cfg.LLMModel)
@@ -188,6 +189,7 @@ func main() {
 	switch os.Args[1] {
 	case "chat":
 		conv := convo.New(systemPrompt, cfg.ContextMaxTokens, cfg.ContextCompactAt, cfg.ContextKeepLastMsg)
+		conv.DateLine = dateLine
 		conv.MaskAt, conv.KeepToolResults = cfg.ContextMaskAt, cfg.ContextKeepToolRes
 
 		var tts *voice.Speaker
@@ -216,6 +218,7 @@ func main() {
 			WorkspaceDir:                cfg.WorkspaceDir,
 			SandboxSSHKey:               cfg.SandboxSSHKey,
 			Ontology:                    ontoStore,
+			World:                       cfg.WorldEnabled,
 			OntologyIdle:                cfg.OntologyIdle,
 			CompactIdle:                 cfg.CompactIdle,
 			OntologyOrphanAge:           time.Duration(cfg.OntologyOrphanDays) * 24 * time.Hour,
@@ -280,6 +283,7 @@ func main() {
 			ContextMaskAt:      cfg.ContextMaskAt,
 			ContextKeepToolRes: cfg.ContextKeepToolRes,
 			Ontology:           ontoStore,
+			World:              cfg.WorldEnabled,
 
 			AllowFrom:    cfg.MailAllowFrom,
 			MaxBodyChars: cfg.MailMaxBodyChars,
@@ -426,6 +430,9 @@ func main() {
 				log.Printf("mode mail: MCP %s", st)
 			}
 			toolList = append(toolList, mcpTools...)
+			if cfg.WorldEnabled {
+				toolList = append(toolList, &tools.QueryWorldTool{}, &tools.InvalidateCallsTool{})
+			}
 
 			opts.Tools = tools.NewRegistry(toolList...)
 			opts.ToolsPerms = perms
