@@ -13,7 +13,25 @@ func (w *World) Mark() int {
 	return w.seq
 }
 
+// CalledTools retourne les outils appelés (réussis ou non : les échecs sont
+// l'affaire d'Unresolved) depuis since, d'après le journal seul.
+func (w *World) CalledTools(since int) map[string]bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := map[string]bool{}
+	for _, r := range w.recs {
+		if r.id > since {
+			out[r.tool] = true
+		}
+	}
+	return out
+}
+
 const maxUnresolvedListed = 8
+
+// mayFail : outils dont l'échec est un résultat normal (URL morte, hôte
+// inconnu, page refusée) — l'exploration continue ailleurs, rien à refaire.
+var mayFail = map[string]bool{"browser_fetch": true}
 
 // Unresolved liste, d'après le journal seul (jamais d'après ce que dit le
 // modèle), les appels faits depuis since qui ont échoué sans qu'un appel
@@ -24,7 +42,7 @@ func (w *World) Unresolved(since int) string {
 	defer w.mu.Unlock()
 	var lines []string
 	for _, r := range w.recs {
-		if r.id <= since || r.err == "" || r.dupOf > 0 {
+		if r.id <= since || r.err == "" || r.dupOf > 0 || mayFail[r.tool] {
 			continue
 		}
 		if ok, _ := w.holdsLocked(fmt.Sprintf("unresolved(%d)", r.id)); !ok {
@@ -67,43 +85,66 @@ func (w *World) TurnLog(since int) string {
 
 const maxLogLines = 40
 
-// Claim : affirmation structurée du modèle sur ce qu'il a fait (turn_status).
-// Kind : "file_created" ou "file_modified".
-type Claim struct {
-	Kind string
-	Path string
-}
-
-// Unproven vérifie chaque affirmation contre le journal (appel réussi sur ce
-// chemin exact depuis since) ET contre l'état actuel du disque. Retourne une
-// ligne par affirmation non prouvée, "" si tout est établi. Une affirmation
-// non prouvée est tolérée quand un appel opaque (run_shell, run_claude) a
-// réussi depuis since : le fichier peut être son effet, non vérifiable.
-func (w *World) Unproven(since int, claims []Claim) string {
+// TurnTree dessine, d'après le journal seul, les appels faits depuis since
+// sous forme d'arbre : un appel répété (dupOf) est rangé sous l'appel dont il
+// reprend le résultat, un appel dont le résultat a été périmé porte la marque
+// « périmé par #n ». "" s'il n'y a eu aucun appel.
+func (w *World) TurnTree(since int) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	opaque := false
-	if err := w.p.QuerySolution("unverifiable(?).", since).Err(); err == nil {
-		opaque = true
+	children := map[int][]*rec{}
+	var roots []*rec
+	inTurn := map[int]bool{}
+	for _, r := range w.recs {
+		if r.id > since {
+			inTurn[r.id] = true
+		}
 	}
-	var lines []string
-	for _, c := range claims {
-		path := Canon(c.Path)
-		if c.Kind != "file_created" && c.Kind != "file_modified" {
-			lines = append(lines, fmt.Sprintf("- unknown claim kind %q (expected file_created or file_modified)", c.Kind))
+	for _, r := range w.recs {
+		if r.id <= since {
 			continue
 		}
-		if !isPath(path) {
-			lines = append(lines, fmt.Sprintf("- %s %q: not an absolute path", c.Kind, c.Path))
-			continue
+		if r.dupOf > 0 && inTurn[r.dupOf] {
+			children[r.dupOf] = append(children[r.dupOf], r)
+		} else {
+			roots = append(roots, r)
 		}
-		if err := w.p.QuerySolution("proven(?,?,?).", c.Kind, path, since).Err(); err == nil {
-			continue
-		}
-		if opaque {
-			continue
-		}
-		lines = append(lines, fmt.Sprintf("- %s %s: no successful create_file/edit_file/edit_json call on this exact path in this turn, or the file does not exist now", c.Kind, path))
 	}
-	return strings.Join(lines, "\n")
+	if len(roots) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("appels d'outils\n")
+	var walk func(r *rec, prefix string, last bool)
+	walk = func(r *rec, prefix string, last bool) {
+		branch, next := "├─ ", "│  "
+		if last {
+			branch, next = "└─ ", "   "
+		}
+		outcome := "en cours"
+		switch {
+		case r.dupOf > 0:
+			outcome = fmt.Sprintf("↻ répétition de #%d", r.dupOf)
+		case r.err != "":
+			outcome = "✗ " + shorten(r.err, 80)
+		case r.done:
+			outcome = "✓"
+		}
+		if r.stale {
+			if r.staleBy > 0 {
+				outcome += fmt.Sprintf(" (périmé par #%d)", r.staleBy)
+			} else {
+				outcome += " (périmé)"
+			}
+		}
+		fmt.Fprintf(&b, "%s%s#%d %s %s %s\n", prefix, branch, r.id, r.tool, shorten(strings.Join(r.args, " "), 60), outcome)
+		kids := children[r.id]
+		for i, k := range kids {
+			walk(k, prefix+next, i == len(kids)-1)
+		}
+	}
+	for i, r := range roots {
+		walk(r, "", i == len(roots)-1)
+	}
+	return strings.TrimRight(b.String(), "\n")
 }

@@ -225,3 +225,19 @@ func joinFields(s string) string {
 	}
 	return out
 }
+
+// MergeConcepts fusionne le concept drop dans keep (relations et notes
+// reportées sur keep, drop supprimé). Les deux doivent exister.
+func (s *Store) MergeConcepts(ctx context.Context, keep, drop string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k, err := s.mustFind(ctx, keep)
+	if err != nil {
+		return err
+	}
+	d, err := s.mustFind(ctx, drop)
+	if err != nil {
+		return err
+	}
+	return s.merge(ctx, k.ID, d.ID)
+}

@@ -23,9 +23,7 @@ type dangerousShellPattern struct {
 // segmentPatterns : motifs vérifiés indépendamment sur chaque segment (voir
 // shellSegmentSeparators). Filtre heuristique sur le texte de la commande —
 // PAS un sandbox : contournable par un attaquant motivé (obfuscation,
-// variables, alias, interpréteur intermédiaire comme `python -c`...). La
-// vraie protection reste de ne jamais exposer ce tool à un contexte non
-// supervisé (voir README : run_shell n'est jamais proposé en mode mail).
+// variables, alias, interpréteur intermédiaire comme `python -c`...).
 var segmentPatterns = []dangerousShellPattern{
 	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?rm\s+(\S+\s+)*-\w*r\w*f\w*(\s|$)`), "rm récursif et forcé (-rf)"},
 	{regexp.MustCompile(`(?i)^\s*(sudo\s+)?rm\s+(\S+\s+)*-\w*f\w*r\w*(\s|$)`), "rm récursif et forcé (-fr)"},

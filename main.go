@@ -17,6 +17,7 @@ import (
 	"bot/internal/chat"
 	"bot/internal/config"
 	"bot/internal/convo"
+	"bot/internal/intent"
 	"bot/internal/llm"
 	"bot/internal/localembed"
 	"bot/internal/localnlp"
@@ -129,7 +130,17 @@ func main() {
 
 	// Graphe de connaissances (voir internal/ontology) : indisponible =
 	// simple avertissement, le reste du programme fonctionne sans.
+	// Modèle d'embeddings local, partagé entre l'ontologie et le détecteur
+	// d'annonces d'outil de la vérification de fin de tour (une seule copie en
+	// RAM, déchargée après 5 min d'inactivité). Sans lui, ni l'un ni l'autre.
+	var emb *localembed.Local
+	if cfg.EmbeddingModel != "" && (os.Args[1] == "chat" || os.Args[1] == "mail") {
+		emb = &localembed.Local{Dir: filepath.Join(cfg.WorkspaceDir, "embeddings"), Model: cfg.EmbeddingModel, IdleTimeout: 5 * time.Minute}
+		defer emb.Close()
+		agent.SetActionDetector(&intent.Detector{Emb: emb, Path: filepath.Join(cfg.WorkspaceDir, "intent_examples.json"), Model: cfg.EmbeddingModel, Language: cfg.UserLanguage})
+	}
 	var ontoStore *ontology.Store
+	var startupTasks []agent.StartupTask
 	if cfg.OntologyEnabled && (os.Args[1] == "chat" || os.Args[1] == "mail") {
 		st, err := ontology.Open(cfg.OntologyFile())
 		if err != nil {
@@ -137,9 +148,7 @@ func main() {
 		} else {
 			ontoStore = st
 			defer st.Close()
-			if cfg.OntologyEmbeddingModel != "" {
-				emb := &localembed.Local{Dir: filepath.Join(cfg.WorkspaceDir, "embeddings"), Model: cfg.OntologyEmbeddingModel, IdleTimeout: 5 * time.Minute}
-				defer emb.Close()
+			if emb != nil {
 				st.Embedder = emb
 				st.RelationSimilarity = cfg.OntologyRelationSimilarity
 			}
@@ -158,16 +167,21 @@ func main() {
 				}()
 			}
 			if cfg.OntologyCleanOnStart {
-				rep, err := st.Clean(context.Background(), ontology.CleanOptions{
-					Apply:        true,
-					OrphanMaxAge: time.Duration(cfg.OntologyOrphanDays) * 24 * time.Hour,
+				orphanAge := time.Duration(cfg.OntologyOrphanDays) * 24 * time.Hour
+				startupTasks = append(startupTasks, agent.StartupTask{
+					Label:   "cleaning memory",
+					Explain: "cleaning the ontology (backup first)",
+					Run: func(ctx context.Context) (string, error) {
+						rep, err := st.Clean(ctx, ontology.CleanOptions{Apply: true, OrphanMaxAge: orphanAge})
+						switch {
+						case err != nil:
+							return "", fmt.Errorf("ontology cleanup: %w", err)
+						case rep.Applied && rep.Changed():
+							return "memory cleaned", nil
+						}
+						return "", nil
+					},
 				})
-				switch {
-				case err != nil:
-					log.Printf("ontologie: nettoyage au démarrage échoué: %v", err)
-				case rep.Applied:
-					log.Printf("ontologie: nettoyage au démarrage : %s (sauvegarde : %s)", rep.Summary(), rep.BackupPath)
-				}
 			}
 		}
 	}
@@ -198,6 +212,7 @@ func main() {
 		}
 		toolsCfg := chat.ToolsConfig{
 			Enabled:                     cfg.ChatToolsEnabled,
+			HideThinking:                cfg.ChatHideThinking,
 			MCPConfigFile:               filepath.Join(cfg.WorkspaceDir, mcp.ConfigFileName),
 			AllowedDirsFile:             allowedDirsFile,
 			WhitelistedCommandsFile:     whitelistFile,
@@ -222,6 +237,7 @@ func main() {
 			OntologyIdle:                cfg.OntologyIdle,
 			CompactIdle:                 cfg.CompactIdle,
 			OntologyOrphanAge:           time.Duration(cfg.OntologyOrphanDays) * 24 * time.Hour,
+			StartupTasks:                startupTasks,
 			Voice: voice.Config{
 				Enabled: cfg.VoiceEnabled,
 				Recorder: voice.Recorder{
@@ -267,6 +283,7 @@ func main() {
 			TLSMode:  cfg.SMTPTLSMode,
 		}
 		opts := mailbot.Options{
+			StartupTasks: startupTasks,
 			IMAPHost:     cfg.IMAPHost,
 			IMAPPort:     cfg.IMAPPort,
 			IMAPTLS:      cfg.IMAPTLS,
@@ -276,6 +293,7 @@ func main() {
 			SMTP:         smtp,
 			PollInterval: cfg.PollInterval,
 			SystemPrompt: systemPrompt,
+			DateLine:     dateLine,
 
 			ContextMaxTokens:   cfg.ContextMaxTokens,
 			ContextCompactAt:   cfg.ContextCompactAt,
@@ -331,6 +349,8 @@ func main() {
 				&tools.SearchFilesTool{Perms: perms},
 				// math : calcul pur, aucun effet de bord ni accès externe.
 				&tools.MathTool{},
+				// date : calcul pur sur les dates, aucun effet de bord.
+				&tools.DateTool{},
 			}
 			if ontoStore != nil {
 				// add_note aussi en mode mail, à la demande de l'opérateur : le
@@ -342,7 +362,7 @@ func main() {
 					// à la demande de l'opérateur : mêmes réserves qu'add_note,
 					// et un expéditeur autorisé peut ici faire effacer des
 					// éléments de la mémoire.
-					&tools.UpdateConceptTool{Store: ontoStore}, &tools.DeleteConceptTool{Store: ontoStore},
+					&tools.UpdateConceptTool{Store: ontoStore}, &tools.DeleteConceptTool{Store: ontoStore}, &tools.MergeConceptsTool{Store: ontoStore},
 					&tools.UpdateRelationTool{Store: ontoStore}, &tools.DeleteRelationTool{Store: ontoStore},
 					tools.NewConfirmRelationTool(ontoStore), tools.NewInfirmRelationTool(ontoStore))
 			}

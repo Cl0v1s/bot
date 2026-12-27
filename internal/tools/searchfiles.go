@@ -113,7 +113,7 @@ func (t *SearchFilesTool) Call(ctx context.Context, argsJSON string) (string, er
 		return "", fmt.Errorf("%q n'est pas un répertoire : pour chercher dans un seul fichier, utilise read_file avec \"search\"", args.Path)
 	}
 	if !t.Perms.checkAccess(root, false) {
-		return "", fmt.Errorf(`accès refusé : le répertoire %q n'est pas autorisé. Utilise l'outil "request_directory_access" pour demander l'accès à l'utilisateur avant de réessayer.`, root)
+		return "", accessDeniedError(root)
 	}
 
 	maxResults := t.MaxResults

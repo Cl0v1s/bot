@@ -2,7 +2,6 @@ package tools
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -11,32 +10,38 @@ import (
 	"testing"
 )
 
-// dialFakeCDPSession ouvre une session cdpSession vers un fakeWSServer déjà
-// accepté (voir websocket_test.go) — réutilisé par tous les tests de ce
-// fichier pour ne pas dupliquer la poignée de main WebSocket.
-func dialFakeCDPSession(t *testing.T) (*cdpSession, *fakeWSServer) {
-	t.Helper()
-	addr, accept := newFakeWSServer(t)
+// fakeCDPServer joue le rôle de Chrome côté transport : readClientFrame
+// retourne la prochaine commande écrite par la session, writeTextFrame lui
+// injecte un message (réponse ou événement).
+type fakeCDPServer struct {
+	toServer   chan []byte
+	fromServer chan []byte
+}
 
-	dialDone := make(chan *wsConn, 1)
-	go func() {
-		ws, err := dialWebSocket(context.Background(), "ws://"+addr+"/")
-		if err != nil {
-			t.Errorf("dialWebSocket: %v", err)
-			dialDone <- nil
-			return
-		}
-		dialDone <- ws
-	}()
-	server := accept()
-	t.Cleanup(server.Close)
-	ws := <-dialDone
-	if ws == nil {
-		t.Fatal("dialWebSocket a échoué")
+// fakeCDPTransport : côté client (cdpTransport) d'un fakeCDPServer.
+type fakeCDPTransport struct{ s *fakeCDPServer }
+
+func (f fakeCDPTransport) WriteText(p []byte) error {
+	f.s.toServer <- append([]byte(nil), p...)
+	return nil
+}
+
+func (f fakeCDPTransport) ReadMessage() ([]byte, error) {
+	m, ok := <-f.s.fromServer
+	if !ok {
+		return nil, io.EOF
 	}
-	t.Cleanup(func() { ws.Close() })
+	return m, nil
+}
 
-	return newCDPSession(ws), server
+func (s *fakeCDPServer) readClientFrame() []byte       { return <-s.toServer }
+func (s *fakeCDPServer) writeTextFrame(payload []byte) { s.fromServer <- payload }
+
+// dialFakeCDPSession ouvre une cdpSession branchée sur un fakeCDPServer.
+func dialFakeCDPSession(t *testing.T) (*cdpSession, *fakeCDPServer) {
+	t.Helper()
+	server := &fakeCDPServer{toServer: make(chan []byte, 16), fromServer: make(chan []byte, 16)}
+	return newCDPSession(fakeCDPTransport{server}), server
 }
 
 // call envoie une commande et attend sa réponse : doit ignorer tout
@@ -129,18 +134,6 @@ func TestHeaderContentLength(t *testing.T) {
 		if got := headerContentLength(c.headers); got != c.want {
 			t.Errorf("headerContentLength(%v) = %d, attendu %d", c.headers, got, c.want)
 		}
-	}
-}
-
-// pickPageTarget doit choisir l'entrée de type "page" parmi plusieurs
-// (service workers, popups internes...) — jamais la première entrée listée.
-func TestPickPageTarget(t *testing.T) {
-	id, err := pickPageTarget([]cdpTarget{{ID: "sw1", Type: "service_worker"}, {ID: "page1", Type: "page"}})
-	if err != nil || id != "page1" {
-		t.Fatalf("id=%q err=%v, attendu page1", id, err)
-	}
-	if _, err := pickPageTarget([]cdpTarget{{ID: "sw1", Type: "service_worker"}}); err == nil {
-		t.Fatal("attendu une erreur sans cible de type page")
 	}
 }
 

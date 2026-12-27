@@ -386,9 +386,7 @@ type word struct {
 // Volontairement large : un faux positif est sans conséquence, car chaque
 // terme n'est ensuite retenu que s'il correspond à un concept déjà présent
 // dans le graphe (voir Recall).
-func KeyTerms(text string) []string { return heuristicTerms(text, true) }
-
-// heuristicTerms : voir KeyTerms ; withWords=false omet les mots pleins
+// heuristicTerms ; withWords=false omet les mots pleins
 // (« POS »), quand un vrai modèle s'en charge.
 func heuristicTerms(text string, withWords bool) []string {
 	words := tokenize(text)

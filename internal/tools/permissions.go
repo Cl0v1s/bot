@@ -18,9 +18,10 @@ import (
 // simuler un sandbox prêt ou non sans dépendre de l'état réel de la machine
 // qui les exécute (qui peut très bien avoir un compte "llm" déjà configuré).
 var (
-	sandboxReady     = sandbox.Ready
-	sandboxCanAccess = sandbox.CanAccess
-	sandboxGrant     = sandbox.GrantDirectory
+	sandboxReady           = sandbox.Ready
+	sandboxCanAccess       = sandbox.CanAccess
+	sandboxGrant           = sandbox.GrantDirectory
+	sandboxBrokenTraversal = sandbox.BrokenTraversal
 )
 
 // DirGrantFunc demande à un humain l'autorisation d'accéder au répertoire
@@ -289,10 +290,7 @@ func (p *DirPermissions) checkFile(path string, write bool) (string, error) {
 	}
 
 	if !p.checkAccess(filepath.Dir(abs), write) {
-		return "", fmt.Errorf(
-			`accès refusé : le répertoire %q n'est pas autorisé. Utilise l'outil "request_directory_access" pour demander l'accès à l'utilisateur avant de réessayer.`,
-			filepath.Dir(abs),
-		)
+		return "", accessDeniedError(filepath.Dir(abs))
 	}
 
 	// En écriture, le contrôle au niveau du fichier est fait par l'appelant
@@ -512,4 +510,21 @@ func saveAllowedDirsFile(path string, dirs []string) error {
 		return err
 	}
 	return sandbox.WriteTrustedFile(path, data)
+}
+
+// accessDeniedError construit le refus pour dir. Si dir a déjà été accordé
+// mais qu'un ancêtre n'est plus traversable par le compte sandbox (voir
+// sandbox.BrokenTraversal), redemander l'accès ne sert à rien : le message
+// le dit explicitement pour que le modèle arrête de réessayer et prévienne
+// l'utilisateur, seul à pouvoir réparer les droits.
+func accessDeniedError(dir string) error {
+	if sandboxReady() {
+		if anc := sandboxBrokenTraversal(nearestExisting(dir)); anc != "" {
+			return fmt.Errorf(
+				"accès impossible au répertoire %q : il est bien accordé, mais le compte sandbox %q ne peut plus traverser %q (droits ou ACL modifiés, ex: mask d'ACL remis à zéro par un chmod). request_directory_access NE résoudra PAS ce problème et réessayer non plus : arrête les tentatives et signale à l'utilisateur qu'il doit rétablir le droit de traversée (ex: sudo setfacl -m g:%s:--x -m m::--x %s)",
+				dir, sandbox.User, anc, sandbox.Group, anc,
+			)
+		}
+	}
+	return fmt.Errorf(`accès refusé : le répertoire %q n'est pas autorisé. Utilise l'outil "request_directory_access" pour demander l'accès à l'utilisateur avant de réessayer.`, dir)
 }

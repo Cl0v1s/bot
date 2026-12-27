@@ -6,97 +6,92 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
+	"bot/internal/intent"
 	"bot/internal/llm"
 	"bot/internal/world"
 )
 
-// Vérification de fin de tour, hors discussion : comme la compaction, c'est un
-// appel LLM à part (contexte réduit, sans raisonnement), jamais ajouté à la
-// conversation. Le LLM lit la demande, la réponse finale et le journal des
-// appels du tour ; il dit seulement (1) si la réponse annonce une action pas
-// encore faite, (2) quels fichiers elle dit avoir créés ou modifiés. Il juge
-// dans n'importe quelle langue ; les faits, eux, viennent du journal Prolog :
-// erreurs non résolues, affirmations prouvées ou non par l'état du disque.
-const maxVerifyResumes = 1
+// Vérification de fin de tour, hors discussion, jamais ajoutée à la
+// conversation : les faits viennent du journal Prolog (erreurs non résolues)
+// et un classificateur local (CPU, aucun appel LLM) repère les annonces
+// d'action dans la réponse finale.
+const maxVerifyResumes = 3
 
 const verifyResumeMessage = `[Harness verification of your last answer, from the real tool-call log — not from your own account]
 %s
-If work is missing, do it now with the right tool (real calls, not a description) and check the result. If it was not needed or is impossible, say so plainly to the user instead of claiming it is done.`
+If work is missing, do it now with the right tool (real calls, not a description) and check the result. If it was not needed or is impossible, say so plainly to the user instead of claiming it is done.
+If the flagged sentence is a false alarm (it summarizes past events or third parties, e.g. Slack messages, and does not claim an action of yours), do not apologize or discuss this check: re-send your previous answer unchanged.`
 
-const verifySystemPrompt = `You audit one turn of an AI assistant. You receive the user's request, the assistant's final answer, and the harness's log of the tool calls made during the turn. Answer with the JSON object only.
-- "unfulfilled_action": if the final answer announces, promises or implies an action that is still to be done (for example "I will now do X", or a next step it says it is taking) instead of having done it, or if the request clearly asked for an action that the log shows was never attempted, describe that action in one short sentence. Otherwise "". A plain answer, an explanation, a question to the user, or a clearly stated inability is NOT an unfulfilled action.
-- "claims": every file the final answer says it created or modified in this turn, as {"kind": "file_created" or "file_modified", "path": absolute path}. Take paths from the log. [] if none.
-Do not judge quality or style. The answer may be in any language.`
-
-var verifySchema = json.RawMessage(`{
-	"type": "object",
-	"properties": {
-		"unfulfilled_action": {"type": "string"},
-		"claims": {"type": "array", "items": {"type": "object", "properties": {
-			"kind": {"type": "string", "enum": ["file_created", "file_modified"]},
-			"path": {"type": "string"}
-		}, "required": ["kind", "path"]}}
-	},
-	"required": ["unfulfilled_action", "claims"]
-}`)
-
-type verdict struct {
-	UnfulfilledAction string `json:"unfulfilled_action"`
-	Claims            []struct {
-		Kind string `json:"kind"`
-		Path string `json:"path"`
-	} `json:"claims"`
+// ActionDetector repère, dans un texte, les phrases qui annoncent une action
+// non faite (voir intent.Detector : classificateur local sur CPU).
+type ActionDetector interface {
+	Announces(ctx context.Context, text string, tools map[string]string) ([]intent.Announcement, error)
+	// Onboard génère (via le LLM local) les exemples manquants pour tools.
+	Onboard(ctx context.Context, gen intent.Generator, tools map[string]string) (int, error)
+	// Pending : outils dont les exemples manquent ou sont périmés.
+	Pending(tools map[string]string) []string
 }
 
-func parseVerdict(s string) (verdict, error) {
-	var v verdict
-	start, end := strings.Index(s, "{"), strings.LastIndex(s, "}")
-	if start < 0 || end < start {
-		return v, fmt.Errorf("pas d'objet JSON : %q", truncateForDisplay(strings.TrimSpace(s), 200))
+const announceTimeout = 15 * time.Second
+
+// llmGenerator adapte le client LLM à intent.Generator (sans raisonnement).
+func llmGenerator(client *llm.Client) intent.Generator {
+	return func(ctx context.Context, system, user string, schema json.RawMessage) (string, error) {
+		c := client.WithoutThinking()
+		c.MaxTokens = 2000
+		msg, _, err := c.ChatJSONStream(ctx, []llm.Message{
+			{Role: "system", Content: system},
+			{Role: "user", Content: user},
+		}, "intent_examples", schema)
+		return msg.Content, err
 	}
-	if err := json.Unmarshal([]byte(s[start:end+1]), &v); err != nil {
-		return v, err
-	}
-	return v, nil
 }
 
-func (v verdict) worldClaims() []world.Claim {
-	out := make([]world.Claim, 0, len(v.Claims))
-	for _, c := range v.Claims {
-		out = append(out, world.Claim{Kind: c.Kind, Path: c.Path})
+var actionDetector atomic.Pointer[ActionDetector]
+
+// SetActionDetector installe le classificateur d'annonces d'action utilisé
+// par la vérification de fin de tour (nil : désactivé).
+func SetActionDetector(d ActionDetector) {
+	if d == nil {
+		actionDetector.Store(nil)
+		return
 	}
-	return out
+	actionDetector.Store(&d)
 }
 
 // verifyTurn retourne les problèmes constatés (une ligne chacun), "" si rien
-// à signaler. Une erreur de l'appel de vérification n'en est pas un : elle ne
-// doit jamais faire échouer ni retarder le tour (retourne "").
-func verifyTurn(ctx context.Context, client *llm.Client, request, answer string, w *world.World, since int) string {
+// à signaler : (1) appels en échec jamais refaits, d'après le journal ;
+// (2) phrases de la réponse finale qui annoncent l'utilisation d'un outil
+// (classificateur, une classe par outil) alors que le journal n'en montre
+// aucun appel dans ce tour — le tour se termine ici sans appel d'outil.
+// specs : les outils réellement disponibles (hypothèses du classificateur). Une erreur du
+// classificateur n'en est pas un : elle ne doit jamais faire échouer ni
+// retarder le tour.
+func verifyTurn(ctx context.Context, answer string, w *world.World, since int, specs []llm.Tool) string {
 	var problems []string
 	if facts := w.Unresolved(since); facts != "" {
 		problems = append(problems, "These calls failed and were never successfully redone:\n"+facts)
 	}
-	log := w.TurnLog(since)
-	if log == "" {
-		log = "(no tool call in this turn)"
-	}
-	c := client.WithoutThinking()
-	c.MaxTokens = 500
-	msg, _, err := c.ChatJSONStream(ctx, []llm.Message{
-		{Role: "system", Content: verifySystemPrompt},
-		{Role: "user", Content: fmt.Sprintf("USER REQUEST:\n%s\n\nFINAL ANSWER:\n%s\n\nTOOL-CALL LOG (this turn):\n%s\n\nProduce the JSON object.",
-			truncateForDisplay(request, 2000), truncateForDisplay(answer, 3000), log)},
-	}, "turn_verification", verifySchema)
-	if err == nil {
-		if v, perr := parseVerdict(msg.Content); perr == nil {
-			if a := strings.TrimSpace(v.UnfulfilledAction); a != "" {
-				problems = append(problems, "Your answer announces or implies an action that is not done: "+a)
-			}
-			if len(v.Claims) > 0 {
-				if unproven := w.Unproven(since, v.worldClaims()); unproven != "" {
-					problems = append(problems, "Your answer claims file changes that the log and the disk do not support:\n"+unproven)
+	if d := actionDetector.Load(); d != nil {
+		tools := toolDescriptions(specs)
+		// Borné : un modèle d'embeddings à recharger ne doit pas faire attendre le tour.
+		actx, cancel := context.WithTimeout(ctx, announceTimeout)
+		anns, err := (*d).Announces(actx, answer, tools)
+		cancel()
+		if err == nil {
+			called := w.CalledTools(since)
+			var lines []string
+			for _, a := range anns {
+				if called[a.Tool] {
+					continue
 				}
+				lines = append(lines, fmt.Sprintf("- \"%s\" → no %s call was made in this turn", a.Sentence, a.Tool))
+			}
+			if len(lines) > 0 {
+				problems = append(problems, "Your answer announces tool actions that were never performed:\n"+strings.Join(lines, "\n"))
 			}
 		}
 	}

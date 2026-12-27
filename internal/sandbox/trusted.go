@@ -48,6 +48,13 @@ var protectedNames = map[string]bool{
 	".gnupg":                    true,
 	".netrc":                    true,
 	".git-credentials":          true,
+	".aws":                      true,
+	".kube":                     true,
+	".docker":                   true,
+	".npmrc":                    true,
+	".pypirc":                   true,
+	".bash_history":             true,
+	".zsh_history":              true,
 }
 
 // IsProtectedName indique si name (nom de base, pas chemin complet) désigne

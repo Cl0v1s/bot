@@ -34,7 +34,7 @@ func PolicyOf(name string) world.Policy {
 		return world.Policy{Dedupe: true}
 	case "create_file", "edit_file", "edit_json", "request_directory_access":
 		return world.Policy{Dedupe: true, Mutates: world.ScopeArgs}
-	case AddNoteToolName, AddConceptToolName, UpdateConceptToolName, DeleteConceptToolName,
+	case AddNoteToolName, AddConceptToolName, UpdateConceptToolName, DeleteConceptToolName, MergeConceptsToolName,
 		UpdateRelationToolName, DeleteRelationToolName, ConfirmRelationToolName, InfirmRelationToolName:
 		return world.Policy{Dedupe: true, Mutates: world.ScopeArgs, Also: []string{QueryOntologyToolName}}
 	case "run_shell", "run_claude":

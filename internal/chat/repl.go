@@ -33,7 +33,11 @@ import (
 
 // ToolsConfig paramètre les tools disponibles en mode chat.
 type ToolsConfig struct {
-	Enabled bool
+	// HideThinking : n'affiche ni le raisonnement ni les appels d'outils
+	// (conservés dans l'historique) ; seuls la réponse, les avertissements
+	// et les erreurs restent visibles.
+	HideThinking bool
+	Enabled      bool
 	// World : active le monde du harnais (voir internal/world) : journal des
 	// appels d'outils, appels identiques non ré-exécutés.
 	World bool
@@ -100,6 +104,9 @@ type ToolsConfig struct {
 	// OntologyOrphanAge : âge de purge des concepts orphelins par
 	// /ontology clean (0 = pas de purge).
 	OntologyOrphanAge time.Duration
+	// StartupTasks : entretien lancé au démarrage de la session, avec une
+	// explication à l'écran (voir agent.RunnableStartupTasks).
+	StartupTasks []agent.StartupTask
 	// Voice : commande vocale (voir internal/voice). Les transcriptions sont
 	// traitées exactement comme des lignes tapées au clavier.
 	Voice voice.Config
@@ -153,7 +160,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 	// type-assert vers *os.File, qui échouerait sur le syncWriter ci-dessous.
 	color := colorizer(out)
 	// liveCursor : même calcul, pour savoir si des séquences ANSI de
-	// repositionnement de curseur (indicateur "réflexion", voir
+	// repositionnement de curseur (indicateur "thinking", voir
 	// dispatchTurn) peuvent être utilisées sans polluer une sortie non
 	// terminale (fichier, pipe, tests).
 	liveCursor := colorsEnabled(out)
@@ -418,6 +425,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			&tools.ListDirTool{},
 			&tools.SearchFilesTool{Perms: perms},
 			&tools.MathTool{},
+			&tools.DateTool{},
 		}
 		if toolsCfg.World {
 			toolList = append(toolList, &tools.QueryWorldTool{}, &tools.InvalidateCallsTool{})
@@ -438,7 +446,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		}
 		if toolsCfg.Ontology != nil {
 			toolList = append(toolList, &tools.QueryOntologyTool{Store: toolsCfg.Ontology}, &tools.AddNoteTool{Store: toolsCfg.Ontology}, &tools.AddConceptTool{Store: toolsCfg.Ontology},
-				&tools.UpdateConceptTool{Store: toolsCfg.Ontology}, &tools.DeleteConceptTool{Store: toolsCfg.Ontology},
+				&tools.UpdateConceptTool{Store: toolsCfg.Ontology}, &tools.DeleteConceptTool{Store: toolsCfg.Ontology}, &tools.MergeConceptsTool{Store: toolsCfg.Ontology},
 				&tools.UpdateRelationTool{Store: toolsCfg.Ontology}, &tools.DeleteRelationTool{Store: toolsCfg.Ontology},
 				tools.NewConfirmRelationTool(toolsCfg.Ontology), tools.NewInfirmRelationTool(toolsCfg.Ontology))
 		}
@@ -502,9 +510,11 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		workStart   time.Time
 		working     atomic.Bool
 		workLabel   atomic.Value // string
+		verifyNote  atomic.Value // string : résultat de la dernière vérification de fin de tour
 		spinnerOpts = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 	)
 	workLabel.Store("")
+	verifyNote.Store("")
 	pushStatus := func() {
 		if con == nil || editor == nil {
 			return
@@ -515,6 +525,8 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		if working.Load() {
 			label, _ := workLabel.Load().(string)
 			text = fmt.Sprintf("%s %s %ds  ·  %s", spinnerOpts[spinIdx%len(spinnerOpts)], label, int(time.Since(workStart).Seconds()), statusBase)
+		} else if note, _ := verifyNote.Load().(string); note != "" {
+			text = note + "  ·  " + statusBase
 		}
 		con.setStatus(text, statusCode)
 	}
@@ -531,6 +543,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		workStart = time.Now()
 		statusMu.Unlock()
 		workLabel.Store(label)
+		verifyNote.Store("")
 		working.Store(true)
 		pushStatus()
 	}
@@ -704,7 +717,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		reqCtx, endReq := interrupt.begin(ctx)
 		vc := &agent.VerifyCanceller{}
 		turnVerify = vc
-		startWork("réflexion")
+		startWork("thinking")
 		go func() {
 			cancelled := false
 			defer func() { doneCh <- cancelled }()
@@ -769,6 +782,9 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			onReasoning := func(d string) {
 				streamedChars += len(d)
 				refreshStatus(streamedChars, false)
+				if toolsCfg.HideThinking {
+					return
+				}
 				if tables != nil && streamed == streamContent {
 					_ = tables.Flush()
 				}
@@ -805,26 +821,44 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			if !registry.Empty() {
 				runCtx := reqCtx
 				runCtx = agent.WithVerifyCanceller(runCtx, vc)
+				turnMark := 0
 				if chatWorld != nil {
 					runCtx = world.WithWorld(runCtx, chatWorld)
+					turnMark = chatWorld.Mark()
 				}
 				reply, _, err := agent.Run(runCtx, client, conv, registry, toolsCfg.MaxSteps, toolsCfg.MaxConsecutiveShellFailures, true, func(e agent.Event) {
 					switch e.Kind {
 					case agent.EventReasoningDelta:
-						workLabel.Store("réflexion")
+						workLabel.Store("thinking")
 						onReasoning(e.Result)
 						return
 					case agent.EventContentDelta:
-						workLabel.Store("réponse")
+						workLabel.Store("answering")
 						onContent(e.Result)
 						return
 					case agent.EventPhase:
-						workLabel.Store("vérification")
+						switch e.Result {
+						case agent.PhaseVerifiedOK:
+							workLabel.Store("✓ announced calls done")
+							verifyNote.Store("✓ announced calls done")
+						case agent.PhaseVerifiedMissing:
+							workLabel.Store("⚠ announced calls missing")
+							verifyNote.Store("⚠ announced calls missing")
+						default:
+							workLabel.Store("checking calls")
+							verifyNote.Store("")
+						}
 						return
 					case agent.EventToolCall:
-						workLabel.Store("outil " + e.Tool)
+						workLabel.Store("tool " + e.Tool)
 					case agent.EventToolResult:
-						workLabel.Store("réflexion")
+						workLabel.Store("thinking")
+					}
+					if toolsCfg.HideThinking {
+						switch e.Kind {
+						case agent.EventToolCall, agent.EventToolResult, agent.EventReasoning:
+							return
+						}
 					}
 					endStream()
 					streamedChars = 0
@@ -843,6 +877,11 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 					streamed = streamAfterEvent
 				})
 				endStream()
+				if chatWorld != nil {
+					if tree := chatWorld.TurnTree(turnMark); tree != "" {
+						fmt.Fprintln(out, color(ansiGray, tree))
+					}
+				}
 				if err != nil {
 					cancelled = errors.Is(err, context.Canceled)
 					reqErrorLine(err)
@@ -912,7 +951,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 	dispatchCompact := func(auto bool) {
 		ictx, endReq := interrupt.begin(ctx)
 		reqCtx, cancelCompact := context.WithCancel(ictx)
-		startWork("compaction")
+		startWork("compacting")
 		if auto {
 			ontologyCancel = cancelCompact
 		}
@@ -965,7 +1004,7 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		}
 		ictx, endReq := interrupt.begin(ctx)
 		reqCtx, cancelOnto := context.WithCancel(ictx)
-		startWork("ontologie")
+		startWork("memory")
 		ontologyCancel = cancelOnto
 		go func() {
 			cancelled := false
@@ -1153,7 +1192,14 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 	}
 
 	fmt.Fprintln(out, "Harnais LLM — mode interactif. Tapez /exit pour quitter, /new (ou /reset) pour vider l'historique, /compact pour compacter maintenant, !cmd pour exécuter une commande sans le modèle (!help).")
-	showPrompt()
+	// Startup maintenance (memory cleanup, tool-announcement onboarding...):
+	// while it runs, prompting is disabled (see startupBusy) and the prompt
+	// only appears once it is over.
+	startupRun := agent.RunnableStartupTasks(client, registry, toolsCfg.StartupTasks)
+	var startupBusy atomic.Bool
+	if len(startupRun) == 0 {
+		showPrompt()
+	}
 
 	var queue []queuedLine
 	busy := false
@@ -1213,6 +1259,42 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 		if compactTimer != nil {
 			compactTimer.Reset(toolsCfg.CompactIdle)
 		}
+	}
+
+	if tasks := startupRun; len(tasks) > 0 {
+		busy = true
+		startupBusy.Store(true)
+		ictx, endReq := interrupt.begin(ctx)
+		reqCtx, cancelStartup := context.WithCancel(ictx)
+		startWork(tasks[0].Label)
+		go func() {
+			cancelled := false
+			defer func() { doneCh <- cancelled }()
+			defer startupBusy.Store(false)
+			defer func() {
+				if r := recover(); r != nil {
+					cancelled = false
+					errorLine("[internal panic: %v]\n%s", r, debug.Stack())
+				}
+			}()
+			defer endReq()
+			defer cancelStartup()
+			for _, t := range tasks {
+				workLabel.Store(t.Label)
+				summary, err := t.Run(reqCtx)
+				if err != nil {
+					cancelled = errors.Is(err, context.Canceled)
+					errorLine("[startup] failed: %v", err)
+					if cancelled {
+						return
+					}
+					continue
+				}
+				if summary != "" {
+					fmt.Fprintln(out, color(ansiGray, "[startup] "+summary))
+				}
+			}
+		}()
 	}
 
 	for {
@@ -1285,6 +1367,12 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 				continue
 			}
 			line := strings.TrimSpace(cl.text)
+			if startupBusy.Load() {
+				if line != "" {
+					fmt.Fprintln(out, color(ansiYellow, "[startup] input disabled until done"))
+				}
+				continue
+			}
 			if line == "" {
 				if !busy {
 					showPrompt()
@@ -1295,6 +1383,23 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, tool
 			// ne doit ni réarmer les minuteurs d'inactivité (sinon /unload
 			// relance une compaction, qui recharge le modèle) ni marquer la
 			// conversation comme modifiée pour l'ontologie.
+			// /unload va plus loin : il libère le modèle, donc les minuteurs
+			// DÉJÀ armés (par le dernier vrai message) sont désarmés aussi,
+			// et une extraction en cours est annulée — sinon ils expirent
+			// juste après et rechargent le modèle (extraction, compaction).
+			// Le prochain message les réarme ; dirty reste inchangé, les
+			// messages non analysés le seront alors (ontology.Since).
+			if line == "/unload" {
+				if idleTimer != nil {
+					idleTimer.Stop()
+				}
+				if compactTimer != nil {
+					compactTimer.Stop()
+				}
+				if distillCancel != nil {
+					distillCancel()
+				}
+			}
 			if !isQueueCommand(line) {
 				if distiller != nil {
 					dirty = true

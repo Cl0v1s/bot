@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -392,5 +393,22 @@ func TestRequestAccessDoesNotResyncTooBroadOrUnsandboxed(t *testing.T) {
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("GrantDirectory ne doit pas être appelé, appelé sur %v", *calls)
+	}
+}
+
+func TestAccessDeniedErrorDistinguishesBrokenTraversal(t *testing.T) {
+	withSandboxReady(t, true)
+	prev := sandboxBrokenTraversal
+	t.Cleanup(func() { sandboxBrokenTraversal = prev })
+
+	sandboxBrokenTraversal = func(string) string { return "" }
+	if err := accessDeniedError(t.TempDir()); !strings.Contains(err.Error(), "request_directory_access") || strings.Contains(err.Error(), "NE résoudra PAS") {
+		t.Fatalf("refus normal attendu, obtenu: %v", err)
+	}
+
+	sandboxBrokenTraversal = func(string) string { return "/var/home/x" }
+	err := accessDeniedError(t.TempDir())
+	if !strings.Contains(err.Error(), "NE résoudra PAS") || !strings.Contains(err.Error(), "/var/home/x") {
+		t.Fatalf("diagnostic de traversée attendu, obtenu: %v", err)
 	}
 }

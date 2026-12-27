@@ -36,13 +36,3 @@ func TestIsBlockedIP(t *testing.T) {
 		}
 	}
 }
-
-func TestSSRFClientBlocksLoopback(t *testing.T) {
-	old := allowPrivateDestinations
-	allowPrivateDestinations = false
-	defer func() { allowPrivateDestinations = old }()
-
-	if _, err := newSSRFSafeClient(0).Get("http://127.0.0.1:1/"); err == nil {
-		t.Fatal("connexion loopback aurait dû être refusée")
-	}
-}

@@ -53,6 +53,9 @@ type Config struct {
 	LLMEnableThinking *bool
 	// LLMReasoningEffort : LLM_REASONING_EFFORT (low/medium/high) ; "" = non envoyé.
 	LLMReasoningEffort string
+	// ChatHideThinking : CHAT_HIDE_THINKING — le REPL n'affiche ni le
+	// raisonnement ni les appels d'outils (ils restent dans l'historique).
+	ChatHideThinking bool
 
 	// Gestion du contexte de conversation
 	ContextMaxTokens   int     // taille de contexte du modèle, en tokens (approx.)
@@ -186,12 +189,15 @@ type Config struct {
 	// concept isolé et cité une seule fois est purgé (0 = jamais).
 	OntologyCleanOnStart bool
 	OntologyOrphanDays   int
-	// OntologyEmbeddingModel : modèle d'embeddings (endpoint /embeddings du
+	// EmbeddingModel : modèle d'embeddings (endpoint /embeddings du
 	// serveur LLM) servant à fusionner les types de relation de même sens au
 	// nettoyage ; "" = désactivé. OntologyRelationSimilarity : seuil cosinus
 	// de fusion (0 < s <= 1).
-	OntologyEmbeddingModel     string
+	EmbeddingModel             string
 	OntologyRelationSimilarity float64
+	// UserLanguage : langue dans laquelle le LLM local génère les phrases
+	// d'exemple du détecteur d'annonces d'outil (voir internal/intent).
+	UserLanguage string
 	// OntologyNERModel / OntologyPOSModel : modèles ONNX (dépôts Hugging Face)
 	// d'entités nommées et d'étiquetage morpho-syntaxique, exécutés sur CPU
 	// (voir internal/localnlp), qui identifient les concepts clés du message
@@ -567,6 +573,7 @@ func Load() Config {
 		}(),
 
 		LLMReasoningEffort: reasoningEffort,
+		ChatHideThinking:   getenvBool("CHAT_HIDE_THINKING", false),
 
 		ContextMaxTokens:   contextMaxTokens,
 		ContextCompactAt:   contextCompactAt,
@@ -624,7 +631,8 @@ func Load() Config {
 		OntologyCleanOnStart: getenvBool("ONTOLOGY_CLEAN_ON_START", true),
 		OntologyOrphanDays:   ontologyOrphanDays,
 
-		OntologyEmbeddingModel:     getenv("ONTOLOGY_EMBEDDING_MODEL", ""),
+		EmbeddingModel:             getenv("EMBEDDING_MODEL", getenv("ONTOLOGY_EMBEDDING_MODEL", "")), // ancien nom accepté,
+		UserLanguage:               getenv("USER_LANGUAGE", "French"),
 		OntologyNERModel:           getenvAllowEmpty("ONTOLOGY_NER_MODEL", "Xenova/distilbert-base-multilingual-cased-ner-hrl"),
 		OntologyPOSModel:           getenvAllowEmpty("ONTOLOGY_POS_MODEL", "Xenova/french-camembert-postag-model"),
 		OntologyRelationSimilarity: ontologyRelSim,

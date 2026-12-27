@@ -41,7 +41,8 @@ const ToolUsagePrompt = `Des outils sont disponibles. Règles d'usage :
 - Ne devine jamais si tu as accès à quelque chose : essaie l'outil et adapte ta réponse au résultat réel.
 - Fichiers : le contexte est limité. Lis avec read_file en utilisant "search" ou "offset"/"length" plutôt qu'en entier ; modifie avec edit_file (remplacement ciblé) ; crée avec create_file.
 - JSON : utilise edit_json (jamais create_file). Si le fichier est gros (risque de dépasser ta limite de sortie), crée un squelette minimal (op "set", pointer "", value {} ou []), puis ajoute le contenu par morceaux modestes (op append/set/merge au chemin voulu), un morceau par appel.
-- Outils MCP (Slack, etc.) : uniquement si la demande concerne explicitement ce service (ses messages, canaux, données). Pour une recherche d'information générale, utilise la recherche web (browser_fetch, ou run_shell avec curl).`
+- Outils MCP (Slack, etc.) : uniquement si la demande concerne explicitement ce service (ses messages, canaux, données). Pour une recherche d'information générale, utilise la recherche web (browser_fetch, ou run_shell avec curl).
+- Questions factuelles ou techniques (fonctionnement d'un matériel, norme, schéma de branchement, version, prix, actualité) : ne réponds JAMAIS de mémoire. Cherche d'abord (browser_fetch sur un moteur de recherche, puis lis 2 sources au moins), puis réponds en citant les sources réellement lues. Si une page est introuvable (hôte inconnu, 404), passe simplement à une autre source, sans t'y attarder ni t'en excuser. Si aucune source ne répond, dis-le au lieu d'affirmer.`
 
 // VerificationPrompt impose de valider ses hypothèses AVANT d'agir plutôt
 // que de les découvrir par l'échec : chaque appel d'outil ou de commande
@@ -182,9 +183,18 @@ const (
 	// EventVerify : constat de la vérification de fin de tour (Result), à
 	// montrer à l'utilisateur — voir verifyTurn.
 	EventVerify
-	// EventPhase : l'agent change d'activité (Result : "verifying"...), pour
-	// l'animation d'attente de l'interface. Rien à journaliser ni à afficher.
+	// EventPhase : l'agent change d'activité (Result : PhaseVerifying,
+	// PhaseVerifiedOK, PhaseVerifiedMissing), pour la ligne d'état de
+	// l'interface. Rien à journaliser ni à afficher (le détail d'un problème
+	// passe par EventVerify).
 	EventPhase
+)
+
+// Valeurs de Result pour EventPhase, à propos de la vérification de fin de tour.
+const (
+	PhaseVerifying       = "verifying"        // vérification en cours
+	PhaseVerifiedOK      = "verified-ok"      // tout est validé
+	PhaseVerifiedMissing = "verified-missing" // quelque chose manque
 )
 
 type Event struct {
@@ -271,35 +281,6 @@ func shellCallFailed(result string, callErr error) bool {
 	}
 	return strings.Contains(result, "[commande terminée avec erreur:") ||
 		strings.Contains(result, "[commande interrompue après")
-}
-
-// usageErrorMarkers : fragments (en minuscules) de sortie typiques d'une
-// commande appelée avec une option, une sous-commande ou un fichier qui
-// n'existent pas — la preuve qu'une supposition n'a pas été vérifiée.
-var usageErrorMarkers = []string{
-	"unknown option", "unrecognized option", "invalid option", "illegal option",
-	"unknown flag", "unknown shorthand flag", "unknown command", "unknown subcommand",
-	"no such file or directory", "command not found", "not found in path",
-	"usage:", "try '--help'", "try --help", "for more information, try", "no such option",
-	"no such command", "invalid choice", "unexpected argument", "unknown argument",
-}
-
-// verificationHint est ajouté au résultat d'un run_shell raté pour
-// une raison qui ressemble à une supposition non vérifiée (voir
-// looksLikeUnverifiedAssumption) : redirige le modèle vers l'aide/une
-// recherche plutôt qu'une nouvelle variante tentée au hasard.
-const verificationHint = "\n[harnais] Cet échec ressemble à une supposition non vérifiée (option, sous-commande, chemin ou outil inexistant). Avant de réessayer : vérifie l'existence du fichier/de la commande (ls, find, command -v) et lis l'aide réelle (<commande> --help, man, ou le source du script) au lieu de tenter une autre variante au hasard."
-
-// looksLikeUnverifiedAssumption indique si le résultat d'un run_shell raté
-// contient les marqueurs d'une option/commande/fichier inexistant.
-func looksLikeUnverifiedAssumption(result string) bool {
-	low := strings.ToLower(result)
-	for _, m := range usageErrorMarkers {
-		if strings.Contains(low, m) {
-			return true
-		}
-	}
-	return false
 }
 
 // RetryWarning : texte d'avertissement affiché avant une relance
@@ -493,20 +474,25 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 
 		if len(msg.ToolCalls) == 0 {
 			// Vérification de fin de tour, hors discussion (comme la
-			// compaction) : un appel LLM à part, sur un contexte réduit, juge
-			// la réponse d'après le journal des appels. Au plus une reprise
+			// compaction) : le journal des appels et un classificateur local
+			// jugent la réponse. Au plus maxVerifyResumes reprises
 			// par appel à Run ; ensuite, un problème restant est seulement
 			// signalé à l'utilisateur.
 			if proofWorld != nil && onEvent != nil && ctx.Err() == nil && !unusableTruncation && strings.TrimSpace(msg.Content) != "" {
-				onEvent(Event{Kind: EventPhase, Result: "verifying"})
+				onEvent(Event{Kind: EventPhase, Result: PhaseVerifying})
 				vctx, endVerify, armed := ctx, func() {}, true
 				if vc, _ := ctx.Value(verifyCancellerKey{}).(*VerifyCanceller); vc != nil {
 					vctx, endVerify, armed = func() (context.Context, context.CancelFunc, bool) { return vc.arm(ctx) }()
 				}
 				problems := ""
 				if armed {
-					problems = verifyTurn(vctx, client, lastUserMessage(conv.Full()), msg.Content, proofWorld, proofSince)
+					problems = verifyTurn(vctx, msg.Content, proofWorld, proofSince, registry.Specs())
 					endVerify()
+					if problems == "" {
+						onEvent(Event{Kind: EventPhase, Result: PhaseVerifiedOK})
+					} else {
+						onEvent(Event{Kind: EventPhase, Result: PhaseVerifiedMissing})
+					}
 				}
 				if problems != "" {
 					if verifyResumes < maxVerifyResumes && step+1 < maxSteps {
@@ -535,12 +521,17 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 			}
 		}
 
-		for _, tc := range msg.ToolCalls {
+		parallel := map[int]*toolFuture{} // browser_fetch lancés d'avance
+		for i, tc := range msg.ToolCalls {
+			if parallel[i] == nil && ctx.Err() == nil {
+				startParallelCalls(ctx, registry, msg.ToolCalls, i, parallel)
+			}
+			future := parallel[i]
 			// Annulé (Ctrl+C...) en cours de lot : les appels restants ne sont
 			// PAS exécutés (un edit_file/create_file ne regarde pas ctx et
 			// s'appliquerait quand même), mais chacun reçoit son résultat
 			// "tool" pour respecter le contrat « une réponse par tool_call ».
-			if ctx.Err() != nil {
+			if ctx.Err() != nil && future == nil {
 				conv.AppendRaw(llm.Message{
 					Role:       "tool",
 					ToolCallID: tc.ID,
@@ -552,7 +543,14 @@ func Run(ctx context.Context, client *llm.Client, conv *convo.Conversation, regi
 				onEvent(Event{Kind: EventToolCall, Tool: tc.Function.Name, Args: tc.Function.Arguments})
 			}
 
-			result, callErr := registry.Call(ctx, tc.Function.Name, tc.Function.Arguments)
+			var result string
+			var callErr error
+			if future != nil {
+				<-future.done
+				result, callErr = future.result, future.err
+			} else {
+				result, callErr = registry.Call(ctx, tc.Function.Name, tc.Function.Arguments)
+			}
 
 			// Évalué sur le résultat/l'erreur d'ORIGINE, avant la réécriture
 			// de result juste en dessous : shellCallFailed regarde callErr

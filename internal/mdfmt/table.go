@@ -41,11 +41,6 @@ var (
 	linkRe    = regexp.MustCompile(`\[([^\]]+)\]\(([^)\s]+)\)`)
 )
 
-// isTableLine : la ligne (hors indentation) commence par '|'.
-func isTableLine(l string) bool {
-	return strings.HasPrefix(strings.TrimLeft(l, " \t"), "|")
-}
-
 // splitRow découpe une ligne de tableau en cellules, en respectant « \| » et
 // les portions entre backticks.
 func splitRow(line string) []string {

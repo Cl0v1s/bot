@@ -7,8 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
+	"bot/internal/agent"
 	"bot/internal/convo"
 	"bot/internal/llm"
 	"bot/internal/ontology"
@@ -190,5 +193,20 @@ func TestWorldForUnMondeParFil(t *testing.T) {
 	}
 	if (Options{World: true, Worlds: opts.Worlds}).worldFor("alice@example.com", "Budget") != nil {
 		t.Error("sans outils : nil attendu")
+	}
+}
+
+func TestNewThreadGetsTodaysDate(t *testing.T) {
+	old := "Date actuelle : lundi 1 janvier 2001 (2001-01-01)."
+	o := Options{
+		SystemPrompt:  "base\n\n" + old + "\n\nfin",
+		DateLine:      old,
+		Conversations: map[string]*convo.Conversation{},
+		Tools:         tools.NewRegistry(),
+	}
+	conv := o.getOrCreateConversation("a@b.c", "sujet")
+	today := agent.DatePrompt(time.Now())
+	if strings.Contains(conv.SystemPrompt, old) || !strings.Contains(conv.SystemPrompt, today) || conv.DateLine != today {
+		t.Fatalf("date non rafraîchie : %q (DateLine=%q)", conv.SystemPrompt, conv.DateLine)
 	}
 }

@@ -13,6 +13,7 @@ import (
 const (
 	UpdateConceptToolName   = "update_concept"
 	DeleteConceptToolName   = "delete_concept"
+	MergeConceptsToolName   = "merge_concepts"
 	UpdateRelationToolName  = "update_relation"
 	DeleteRelationToolName  = "delete_relation"
 	ConfirmRelationToolName = "confirm_relation"
@@ -66,7 +67,7 @@ type DeleteConceptTool struct{ Store *ontology.Store }
 
 func (t *DeleteConceptTool) Name() string { return DeleteConceptToolName }
 func (t *DeleteConceptTool) Description() string {
-	return "Supprime définitivement un concept de ta base de connaissances (ontologie), avec toutes ses relations et ses notes. Irréversible : à réserver aux concepts faux, parasites ou que l'utilisateur te demande d'oublier. Pour un simple doublon, préfère le renommer ou corriger ses liens."
+	return "Supprime définitivement un concept de ta base de connaissances (ontologie), avec toutes ses relations et ses notes. Irréversible : à réserver aux concepts faux, parasites ou que l'utilisateur te demande d'oublier. Pour un doublon, utilise merge_concepts."
 }
 func (t *DeleteConceptTool) ParametersSchema() json.RawMessage {
 	return json.RawMessage(`{
@@ -97,7 +98,7 @@ type UpdateRelationTool struct{ Store *ontology.Store }
 
 func (t *UpdateRelationTool) Name() string { return UpdateRelationToolName }
 func (t *UpdateRelationTool) Description() string {
-	return "Modifie une relation existante de ta base de connaissances (ontologie), identifiée par source, relation et cible : change son type (\"new_relation\") et/ou ses extrémités (\"new_source\", \"new_target\", qui doivent être des concepts existants). Pour créer une relation, elle s'apprend automatiquement des conversations."
+	return "Modifie une relation existante de ta base de connaissances (ontologie), identifiée par source, relation et cible : change son type (\"new_relation\") et/ou ses extrémités (\"new_source\", \"new_target\", qui doivent être des concepts existants). Pour créer une relation, elle s'apprend automatiquement des conversations. Pour déplacer les liens d'un concept vers un autre, utilise merge_concepts."
 }
 func (t *UpdateRelationTool) ParametersSchema() json.RawMessage {
 	return json.RawMessage(`{
@@ -263,4 +264,36 @@ func (t *AddConceptTool) Call(ctx context.Context, argsJSON string) (string, err
 		return fmt.Sprintf("Concept %q ajouté.", a.Name), nil
 	}
 	return fmt.Sprintf("Le concept %q existait déjà : mis à jour.", a.Name), nil
+}
+
+type MergeConceptsTool struct{ Store *ontology.Store }
+
+func (t *MergeConceptsTool) Name() string { return MergeConceptsToolName }
+func (t *MergeConceptsTool) Description() string {
+	return "Fusionne deux concepts de ta base de connaissances (ontologie) qui désignent la même chose : toutes les relations et notes de \"drop\" sont reportées sur \"keep\", puis \"drop\" est supprimé. À utiliser pour les doublons (variantes de nom, traductions) au lieu de recréer les liens à la main. Un appel par paire ; vérifie le résultat avec query_ontology."
+}
+func (t *MergeConceptsTool) ParametersSchema() json.RawMessage {
+	return json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"keep": {"type": "string", "description": "Concept à conserver (insensible à la casse)."},
+			"drop": {"type": "string", "description": "Concept à absorber puis supprimer."}
+		},
+		"required": ["keep", "drop"],
+		"additionalProperties": false
+	}`)
+}
+
+func (t *MergeConceptsTool) Call(ctx context.Context, argsJSON string) (string, error) {
+	var a struct {
+		Keep string `json:"keep"`
+		Drop string `json:"drop"`
+	}
+	if err := decodeArgs(argsJSON, &a); err != nil {
+		return "", err
+	}
+	if err := t.Store.MergeConcepts(ctx, a.Keep, a.Drop); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Concept %q fusionné dans %q.", a.Drop, a.Keep), nil
 }

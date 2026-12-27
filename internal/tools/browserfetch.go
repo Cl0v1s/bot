@@ -130,8 +130,8 @@ type browserFetchArgs struct {
 
 // browserRenderBudget : temps laissé à la page pour finir de se construire
 // après son chargement initial (JS différé, redirection anti-bot...) avant
-// de capturer son contenu — voir fetchWithChrome (--virtual-time-budget) et
-// fetchWithFirefox (pause réelle, pas d'équivalent WebDriver classique).
+// de capturer son contenu — plafond de waitStableHTML, qui capture plus tôt
+// dès que le DOM est stable.
 const browserRenderBudget = 8 * time.Second
 
 // botChallengeMarkers : sous-chaînes (en minuscules) trahissant une page de
@@ -211,7 +211,12 @@ func (t *BrowserFetchTool) Call(ctx context.Context, argsJSON string) (string, e
 	}
 	// Le délai ne couvre qu'UNE tentative : l'attente de l'utilisateur lors
 	// d'un blocage anti-bot (voir WaitForUser) n'y est jamais comptée.
+	var gen int // challengeGen au début de la dernière tentative
 	attempt := func() (browserFetchResult, error) {
+		// Hors délai : l'attente d'un défi en cours ne doit pas l'entamer.
+		chromeGate.RLock()
+		defer chromeGate.RUnlock()
+		gen = challengeGen
 		cctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		return t.fetch(cctx, args.URL)
@@ -267,6 +272,10 @@ func (t *BrowserFetchTool) Call(ctx context.Context, argsJSON string) (string, e
 		// blocage — mieux vaut échouer explicitement.
 		const blocked = "la page semble protégée par une vérification anti-bot (Cloudflare, DataDome ou similaire) qui n'a pas pu être contournée : un navigateur headless est souvent détecté et bloqué par ce type de protection, même après avoir attendu la fin du chargement"
 		if t.WaitForUser == nil {
+			// Libère le profil pour la commande donnée à l'utilisateur.
+			chromeGate.Lock()
+			closeIdleChrome()
+			chromeGate.Unlock()
 			return "", fmt.Errorf("%s.\n\n%s", blocked, botChallengeHelp(parsed))
 		}
 		if round >= maxChallengeRounds {
@@ -275,8 +284,20 @@ func (t *BrowserFetchTool) Call(ctx context.Context, argsJSON string) (string, e
 
 		// Requête mise en pause le temps que l'utilisateur résolve le défi
 		// dans son propre Chrome (profil du bot), puis réessayée telle quelle.
-		go notifyOS("browser_fetch : vérification anti-bot", "Ouvre Chrome et résous la vérification pour "+parsed.Hostname())
-		ok, err := t.WaitForUser(ctx, parsed.Hostname(), botChallengeCommand(parsed))
+		ok, err := func() (bool, error) {
+			chromeGate.Lock()
+			defer chromeGate.Unlock()
+			if challengeGen != gen {
+				return true, nil // résolu entre-temps : réessayer sans redemander
+			}
+			closeIdleChrome() // le profil ne sert qu'à un Chrome à la fois
+			go notifyOS("browser_fetch : vérification anti-bot", "Ouvre Chrome et résous la vérification pour "+parsed.Hostname())
+			ok, err := t.WaitForUser(ctx, parsed.Hostname(), botChallengeCommand(parsed))
+			if ok && err == nil {
+				challengeGen++
+			}
+			return ok, err
+		}()
 		if err != nil {
 			return "", err
 		}
@@ -391,16 +412,15 @@ func grepLines(s string, re *regexp.Regexp, ctx, maxBytes int) string {
 // même pour une URL de média — traité alors comme une page HTML normale, le
 // comportement d'avant ce correctif, pas une régression pour ce chemin.
 func (t *BrowserFetchTool) fetch(ctx context.Context, target string) (browserFetchResult, error) {
-	// Tout le trafic des navigateurs passe par ce proxy local de filtrage :
-	// voir ssrfProxy. Fail-closed : sans proxy, aucune navigation.
-	proxy, err := startSSRFProxy()
-	if err != nil {
-		return browserFetchResult{}, err
-	}
-	defer proxy.Close()
-
 	var firefoxErr error
 	if bin := firefoxHeadlessBinary(); bin != "" {
+		// Tout le trafic des navigateurs passe par un proxy local de filtrage :
+		// voir ssrfProxy. Fail-closed : sans proxy, aucune navigation.
+		proxy, err := startSSRFProxy()
+		if err != nil {
+			return browserFetchResult{}, err
+		}
+		defer proxy.Close()
 		html, err := fetchWithFirefox(ctx, bin, target, proxy.addr)
 		if err == nil {
 			return browserFetchResult{html: html}, nil
@@ -409,7 +429,7 @@ func (t *BrowserFetchTool) fetch(ctx context.Context, target string) (browserFet
 	}
 
 	if chromeBin := findChromeBinary(); chromeBin != "" {
-		result, err := fetchWithChromeCDP(ctx, chromeBin, target, t.MaxMediaBytes, proxy.addr)
+		result, err := fetchWithChromeCDP(ctx, chromeBin, target, t.MaxMediaBytes)
 		if err == nil {
 			return result, nil
 		}
@@ -559,20 +579,13 @@ func fetchWithFirefox(ctx context.Context, bin, target, proxyAddr string) (strin
 		return "", fmt.Errorf("navigation vers %q: %w", target, err)
 	}
 
-	// La commande "navigate" de WebDriver ne rend la main qu'à l'évènement
-	// "load" de la page, pas après une éventuelle redirection/construction
-	// de contenu faite en JavaScript une fois la page initiale chargée
-	// (ex: page d'attente anti-bot) — laisse une chance à ce genre de
-	// contenu différé de se terminer avant de capturer le source. Pas
-	// d'équivalent WebDriver classique à --virtual-time-budget (Chrome) :
-	// une vraie pause, pas une avance du temps virtuel du moteur JS.
-	select {
-	case <-time.After(browserRenderBudget):
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-
-	return firefoxPageSource(ctx, client, base, sessionID)
+	// La commande "navigate" de WebDriver rend la main à l'évènement "load",
+	// avant d'éventuels redirections ou contenus construits en JavaScript : on
+	// capture dès que le DOM est stable.
+	return waitStableHTML(ctx, func() (string, bool, error) {
+		html, err := firefoxPageSource(ctx, client, base, sessionID)
+		return html, false, err
+	})
 }
 
 func freeLocalPort() (int, error) {

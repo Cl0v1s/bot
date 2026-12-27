@@ -125,15 +125,6 @@ func mcpToolName(server, tool string) string {
 	return n
 }
 
-// LoadMCPTools lit la configuration MCP (absente = aucun outil), connecte
-// chaque serveur actif en parallèle et retourne leurs outils. Un serveur en
-// échec est signalé via warn et ignoré. Appeler le closer retourné à l'arrêt
-// pour terminer les sous-processus.
-func LoadMCPTools(ctx context.Context, path string, warn func(string)) ([]Tool, func()) {
-	list, _, closeFn := LoadMCPToolsStatus(ctx, path, warn)
-	return list, closeFn
-}
-
 // MCPStatus décrit l'état d'un serveur MCP configuré au démarrage.
 type MCPStatus struct {
 	Name     string
@@ -164,8 +155,11 @@ type MCPLoadOptions struct {
 	Notify func(string)
 }
 
-// LoadMCPToolsStatus fait comme LoadMCPTools et retourne en plus l'état de
-// chaque serveur configuré (triés par nom, désactivés inclus).
+// LoadMCPToolsStatus lit la configuration MCP (absente = aucun outil),
+// connecte chaque serveur actif en parallèle et retourne leurs outils et l'état
+// de chaque serveur configuré (triés par nom, désactivés inclus). Un serveur en
+// échec est signalé via warn et ignoré. Appeler le closer retourné à l'arrêt
+// pour terminer les sous-processus.
 func LoadMCPToolsStatus(ctx context.Context, path string, warn func(string), opts ...MCPLoadOptions) ([]Tool, []MCPStatus, func()) {
 	var lo MCPLoadOptions
 	if len(opts) > 0 {

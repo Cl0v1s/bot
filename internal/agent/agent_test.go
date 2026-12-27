@@ -401,17 +401,6 @@ func TestRunDoesNotExecuteToolCallsOfTruncatedResponse(t *testing.T) {
 	}
 }
 
-func TestLooksLikeUnverifiedAssumption(t *testing.T) {
-	for _, s := range []string{"ls: unrecognized option '--foo'", "sh: 1: foo: command not found", "cat: x: No such file or directory", "error: unknown flag: --bar"} {
-		if !looksLikeUnverifiedAssumption(s) {
-			t.Errorf("%q devrait être détecté", s)
-		}
-	}
-	if looksLikeUnverifiedAssumption("tests failed: 3 assertions") {
-		t.Error("faux positif")
-	}
-}
-
 func TestAppendToolUsagePromptIncludesVerification(t *testing.T) {
 	conv := &convo.Conversation{}
 	AppendToolUsagePrompt(conv)
@@ -433,16 +422,6 @@ func TestAppendToolUsagePromptIncludesCompletionCheck(t *testing.T) {
 	AppendToolUsagePrompt(conv)
 	if !strings.Contains(conv.SystemPrompt, "vérification finale") {
 		t.Error("CompletionCheckPrompt absent du system prompt")
-	}
-}
-
-func TestParseVerdict(t *testing.T) {
-	v, err := parseVerdict("```json\n{\"unfulfilled_action\":\"edit the file\",\"claims\":[{\"kind\":\"file_modified\",\"path\":\"/a\"}]}\n```")
-	if err != nil || v.UnfulfilledAction != "edit the file" || len(v.worldClaims()) != 1 {
-		t.Fatalf("verdict=%+v err=%v", v, err)
-	}
-	if _, err := parseVerdict("rien"); err == nil {
-		t.Error("texte sans JSON : erreur attendue")
 	}
 }
 

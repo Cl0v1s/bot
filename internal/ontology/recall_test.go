@@ -7,28 +7,6 @@ import (
 	"time"
 )
 
-func TestKeyTerms(t *testing.T) {
-	got := KeyTerms(`Peux-tu relire le déploiement de Synapse Medicine avec le LLM « knowledge graph » et node.js ?`)
-	has := func(w string) bool {
-		for _, g := range got {
-			if strings.EqualFold(g, w) {
-				return true
-			}
-		}
-		return false
-	}
-	for _, want := range []string{"Synapse Medicine", "LLM", "knowledge graph", "node.js", "déploiement"} {
-		if !has(want) {
-			t.Errorf("terme %q absent de %q", want, got)
-		}
-	}
-	for _, bad := range []string{"Peux", "avec", "le", "de"} {
-		if has(bad) {
-			t.Errorf("mot-outil %q retenu : %q", bad, got)
-		}
-	}
-}
-
 func TestRecallAnnotatesKnownConcepts(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()

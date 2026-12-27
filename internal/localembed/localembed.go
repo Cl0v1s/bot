@@ -183,12 +183,43 @@ func (l *Local) Embed(ctx context.Context, inputs []string) ([][]float32, error)
 		l.armIdleTimerLocked()
 		if b, err := json.Marshal(l.cache); err == nil {
 			_ = os.MkdirAll(l.Dir, 0o755)
-			_ = os.WriteFile(l.path("vectors.json"), b, 0o644)
+			_ = os.WriteFile(l.path("vectors.json"), b, 0o600)
 		}
 	}
 	out := make([][]float32, len(inputs))
 	for i, t := range inputs {
 		out[i] = l.cache[l.key(t)]
+	}
+	return out, nil
+}
+
+// EmbedTransient est Embed sans cache : ni lecture ni écriture de
+// vectors.json. Pour des textes jetables (phrases d'une réponse à classer),
+// qui n'ont rien à faire dans le cache durable des concepts de l'ontologie.
+func (l *Local) EmbedTransient(ctx context.Context, inputs []string) ([][]float32, error) {
+	if len(inputs) == 0 {
+		return nil, nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.load(ctx); err != nil {
+		return nil, err
+	}
+	defer l.armIdleTimerLocked()
+	const batch = 32
+	out := make([][]float32, 0, len(inputs))
+	for i := 0; i < len(inputs); i += batch {
+		chunk := inputs[i:min(i+batch, len(inputs))]
+		res, err := RunQuietly(func() (*pipelines.FeatureExtractionOutput, error) {
+			return l.pipeline.RunPipeline(ctx, chunk)
+		})
+		if err != nil {
+			return nil, fmt.Errorf("embeddings: %w", err)
+		}
+		if len(res.Embeddings) != len(chunk) {
+			return nil, fmt.Errorf("embeddings: %d vecteur(s) pour %d texte(s)", len(res.Embeddings), len(chunk))
+		}
+		out = append(out, res.Embeddings...)
 	}
 	return out, nil
 }

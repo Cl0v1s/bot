@@ -13,11 +13,3 @@ func TestMCPToolName(t *testing.T) {
 		t.Fatalf("len = %d", len(got))
 	}
 }
-
-func TestLoadMCPToolsAbsentFile(t *testing.T) {
-	list, closeFn := LoadMCPTools(t.Context(), t.TempDir()+"/.bot_mcp.json", func(m string) { t.Errorf("warn: %s", m) })
-	defer closeFn()
-	if len(list) != 0 {
-		t.Fatalf("list = %v", list)
-	}
-}

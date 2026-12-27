@@ -36,6 +36,10 @@ type Options struct {
 
 	PollInterval time.Duration
 	SystemPrompt string
+	// DateLine : ligne de date (agent.DatePrompt) contenue dans SystemPrompt au
+	// démarrage, remplacée par la date du jour à la création d'un fil et
+	// rafraîchie par refreshDate pour un fil qui dure.
+	DateLine string
 
 	ContextMaxTokens   int
 	ContextCompactAt   float64
@@ -117,8 +121,11 @@ type Options struct {
 	// run_shell/write_file ici est un vecteur d'exécution de code arbitraire
 	// par injection de prompt, à n'accepter qu'en connaissance de cause (voir
 	// la mise en garde dans main.go et MAIL_ALLOW_FROM/le sandbox système).
-	Tools      *tools.Registry
-	ToolsPerms *tools.DirPermissions // rafraîchi depuis le fichier partagé à chaque cycle de poll
+	Tools *tools.Registry
+	// StartupTasks : entretien lancé une fois au démarrage, avant le premier
+	// poll (voir agent.RunnableStartupTasks), journalisé.
+	StartupTasks []agent.StartupTask
+	ToolsPerms   *tools.DirPermissions // rafraîchi depuis le fichier partagé à chaque cycle de poll
 	// ToolsWhitelist : commandes "as_real_user" autorisées en mode chat (voir
 	// tools.CommandWhitelist), rafraîchi à chaque cycle comme ToolsPerms.
 	ToolsWhitelist *tools.CommandWhitelist
@@ -222,7 +229,16 @@ func (o Options) getOrCreateConversation(senderAddr, subject string) *convo.Conv
 		return conv
 	}
 
-	conv := convo.New(o.SystemPrompt, o.ContextMaxTokens, o.ContextCompactAt, o.ContextKeepLast)
+	systemPrompt := o.SystemPrompt
+	dateLine := o.DateLine
+	if dateLine != "" {
+		// Le démon vit des jours : la date du prompt système construit au
+		// démarrage serait périmée pour un fil créé plus tard.
+		dateLine = agent.DatePrompt(time.Now())
+		systemPrompt = strings.Replace(systemPrompt, o.DateLine, dateLine, 1)
+	}
+	conv := convo.New(systemPrompt, o.ContextMaxTokens, o.ContextCompactAt, o.ContextKeepLast)
+	conv.DateLine = dateLine
 	conv.MaskAt, conv.KeepToolResults = o.ContextMaskAt, o.ContextKeepToolRes
 	if !o.Tools.Empty() {
 		agent.AppendToolUsagePrompt(conv)
@@ -273,6 +289,18 @@ func Run(ctx context.Context, client *llm.Client, opts Options) error {
 	}
 	opts.pendingReplies = make(map[string]string)
 	opts.processed = make(map[string]time.Time)
+
+	for _, t := range agent.RunnableStartupTasks(client, opts.Tools, opts.StartupTasks) {
+		if ctx.Err() != nil {
+			break
+		}
+		log.Printf("mailbot: startup — %s", t.Explain)
+		if summary, err := t.Run(ctx); err != nil {
+			log.Printf("mailbot: startup — failed: %v", err)
+		} else if summary != "" {
+			log.Printf("mailbot: startup — %s", summary)
+		}
+	}
 
 	ticker := time.NewTicker(opts.PollInterval)
 	defer ticker.Stop()
@@ -461,6 +489,15 @@ func handleMessage(ctx context.Context, client *llm.Client, ic *imapclient.Clien
 	logBlock(fmt.Sprintf("requête mail › de %s", senderAddr), userMessage)
 
 	conv := opts.getOrCreateConversation(senderAddr, parsed.Subject)
+	// Fil existant dont la date a changé depuis plus d'une heure sans mail :
+	// compaction puis mise à jour de la date du prompt système (comme en mode
+	// chat). Avant l'instantané ci-dessous, pour qu'il porte l'historique compacté.
+	if now := time.Now(); conv.DateStale(now, agent.DatePrompt(now)) {
+		if _, err := conv.Compact(ctx, client); err != nil {
+			log.Printf("mailbot: échec compaction (changement de date): %v", err)
+		}
+		conv.RefreshDate(agent.DatePrompt(now))
+	}
 	// Instantané de l'historique avant ce mail, restauré en cas d'échec de
 	// génération : sinon chaque nouvelle tentative réempilerait le même
 	// message utilisateur (et les éventuels appels d'outils à moitié faits).

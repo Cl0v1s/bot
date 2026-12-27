@@ -4,10 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"net/http"
 	"net/netip"
 	"syscall"
-	"time"
 )
 
 // allowPrivateDestinations désactive le filtrage. Non exportée et jamais
@@ -68,20 +66,6 @@ func ssrfControl(network, address string, _ syscall.RawConn) error {
 		return fmt.Errorf("%w: %s", errBlockedAddress, ip)
 	}
 	return nil
-}
-
-// newSSRFSafeClient retourne un client HTTP dont le dialer refuse toute
-// connexion vers une adresse interne. Les proxys d'environnement sont
-// ignorés (sinon la connexion visée serait celle du proxy, pas la cible).
-func newSSRFSafeClient(timeout time.Duration) *http.Client {
-	dialer := &net.Dialer{Timeout: 10 * time.Second, Control: ssrfControl}
-	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			DialContext:         dialer.DialContext,
-			TLSHandshakeTimeout: 10 * time.Second,
-		},
-	}
 }
 
 // checkPublicHost résout l'hôte de l'URL et refuse s'il pointe vers une
